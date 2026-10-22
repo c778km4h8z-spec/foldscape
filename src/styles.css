@@ -483,14 +483,6 @@ button { border: 0; background: none; }
 .detail-tabs { position: relative; height: 39px; display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border-radius: 15px; }
 .detail-tab { border-radius: 11px; color: var(--muted); font-size: 10px; font-weight: 650; }
 .detail-tab.active { color: var(--coral); background: var(--coral-soft); }
-.pixel-mascot { position: absolute; z-index: 3; right: 62px; top: 25px; width: 53px; height: 35px; background: #db785f; box-shadow: 8px 0 #db785f, -8px 8px #e48a70; pointer-events: none; }
-.pixel-mascot::before, .pixel-mascot::after { content: ''; position: absolute; top: 10px; width: 5px; height: 10px; background: #111; }
-.pixel-mascot::before { left: 14px; }
-.pixel-mascot::after { right: 11px; }
-.pixel-mascot i, .pixel-mascot b { position: absolute; bottom: -13px; width: 5px; height: 13px; background: #e48a70; }
-.pixel-mascot i { left: 12px; }
-.pixel-mascot b { right: 10px; }
-.pixel-mascot span { position: absolute; left: 8px; right: 3px; bottom: -17px; height: 4px; background: #77716b; }
 
 .funnel-card { height: 217px; padding: 17px 15px 12px; }
 .funnel-readout { position: relative; margin-top: 14px; align-items: baseline; }
