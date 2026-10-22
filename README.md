@@ -1,43 +1,54 @@
-# Foldscape · Protein Folding Explorer
+# Foldscape learning clone
 
-这是一个从零开始实现的蛋白质折叠可视化教学原型，目标是逐步复刻
-`protein-folding-eight.vercel.app` 的主要信息架构与交互。
+这是一个用于学习前端工程与蛋白质结构可视化的私人复刻项目。目标是在不复制
+原站源代码的前提下，根据公开可见的界面和交互逐阶段重建 Foldscape。
 
-## 当前版本（阶段 4：高对比度中央结构）
+## 当前完成度
 
-- 深色三栏式界面：蛋白库、结构视图、折叠洞见面板。
-- 10 个示例蛋白的选择器，默认展示 1UBI Ubiquitin。
-- 5 个折叠阶段：Unfolded → Secondary → Collapse → Packing → Native。
-- 可播放、暂停、跳转、调速的折叠时间线。
-- Canvas 绘制的可拖拽旋转、滚轮缩放结构视图。
-- 默认展示本地 3ENL Enolase（436 个残基）的 Native State，直接对应参考设计中的大型 α/β 蛋白。
-- 读取 3ENL PDB 文件内的 `HELIX` / `SHEET` 记录，而不是用距离阈值猜测二级结构。
-- 中央结构使用 Catmull–Rom 平滑、按深度排序的连续 cartoon 区段：红色 alpha helix、蓝色 beta sheet、绿色 loop。
-- beta sheet 带箭头端，主链带明暗边缘、接触阴影和自动画面适配。
-- 中央画布使用浅色高对比背景，DPR 最高为 2，默认主体占据约 80% 可视区域。
-- Cartoon / Surface / Trace / Atoms 四种教学表示方式。
-- RMSD、回转半径、溶剂可及表面积、氢键等教学指标。
-- 序列残基颜色、悬停提示、温度滑块、Hydrogen bonds / Annotations 开关。
-- About 弹窗明确区分“真实数据”和“教学模型”。
-- 默认的 3ENL Enolase 已接入项目内的完整 PDB 记录；1UBI Ubiquitin 仍保留本地 Cα 坐标（76 个残基）。
-- Native state、RMSD 和回转半径会优先使用这组坐标；加载失败时会自动回退到教学模型。
-- 1UBI 会直接读取项目内的坐标文件，不再先等待远程 PDB 请求。
-- 其他蛋白只在点击时尝试一次远程结构请求，4 秒后自动回退，不再启动时批量预加载。
-- 中央结构渲染不再依赖远程 Three.js；当前版本始终可使用本地 depth-cartoon 路径启动。
-- 访问 `http://localhost:4173/?offline=1` 可完全关闭其他蛋白的远程结构请求，用于离线学习和测试。
+当前为 **阶段 1：浅色应用外壳**。
+
+- 已采用 Vite + 原生 ES Modules，将数据、状态和页面逻辑分离。
+- 已重建浅色三栏布局、顶部模式切换、左右信息卡和底部时间线。
+- 默认状态锁定为 1UBI、Fold、Native、Cartoon、Secondary structure、
+  Annotations on、300 K。
+- 已加入十个蛋白的集中式目录数据，以及 Stages / Elements、Live / About、
+  主题、表示方式、相机、温度和时间线等外壳交互。
+- 中央蛋白质目前仍是阶段 1 的 SVG 占位结构；真正基于 PDB 原子记录的
+  Three.js 渲染器属于阶段 2，不能把当前占位图称为分子结构计算结果。
+
+参考状态和截图位于 `docs/reference/`。
 
 ## 运行
 
-因为这是纯前端静态项目，不需要安装 Python 或 JavaScript 依赖。可以在本目录启动一个静态服务器，例如：
-
 ```bash
-python3 -m http.server 4173
+npm install
+npm run dev
 ```
 
-然后打开 <http://localhost:4173>。
+默认开发地址为 <http://127.0.0.1:4173/>。如果该端口已被其他服务占用，可运行：
 
-也可以直接打开 `index.html`；使用静态服务器时模块脚本和后续资源加载更稳定。
+```bash
+npm exec vite -- --host 127.0.0.1 --port 4174
+```
 
-## 重要边界
+## 验证
 
-1UBI 与 3ENL 坐标来自 RCSB Protein Data Bank 的公开结构记录。3ENL 保留在 `data/3ENL.pdb`，当前 cartoon 使用其中的 Cα 主链位置及官方 `HELIX` / `SHEET` 区段；文件中的其他主链原子尚未进入几何计算。折叠路径、能量漏斗、氢键计数和温度变化仍是可解释的教学近似，并不是分子动力学模拟。当前 depth cartoon 是基于真实三维坐标的二维投影，不应称为完整的 WebGL 分子渲染器。
+```bash
+npm test
+npm run build
+```
+
+## 项目结构
+
+- `src/data/`：蛋白质目录和折叠阶段的集中数据。
+- `src/state.js`：应用的单一状态模型。
+- `src/main.js`：界面渲染与交互连接。
+- `src/styles.css`：布局、主题和组件视觉。
+- `test/`：无需浏览器即可运行的数据与状态测试。
+- `data/`：后续 3D 阶段使用的本地结构数据。
+
+## 科学证据边界
+
+PDB 坐标、残基、B-factor 和结构记录可以作为真实结构数据。折叠阶段之间的动画、
+能量路径和部分教学读数，在获得独立计算或实验依据前都必须明确标记为教学模型，
+不能描述成真实的分子动力学轨迹。
