@@ -1,6 +1,22 @@
+import { copyFileSync, mkdirSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
 
 export default defineConfig({
+  base: './',
+  plugins: [
+    {
+      name: 'copy-standalone-build',
+      closeBundle() {
+        const targetDir = resolve(import.meta.dirname, 'dist/standalone');
+        mkdirSync(targetDir, { recursive: true });
+        copyFileSync(
+          resolve(import.meta.dirname, 'standalone/foldscape.js'),
+          resolve(targetDir, 'foldscape.js'),
+        );
+      },
+    },
+  ],
   server: {
     host: '127.0.0.1',
     port: 4173,

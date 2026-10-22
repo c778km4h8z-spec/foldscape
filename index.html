@@ -7,7 +7,7 @@
     <meta name="description" content="A private educational recreation of an interactive protein-folding explorer." />
     <title>Foldscape · Protein Folding Explorer</title>
     <link rel="icon" href="data:," />
-    <link rel="stylesheet" href="/src/styles.css" />
+    <link rel="stylesheet" href="./src/styles.css" />
   </head>
   <body>
     <div class="app-shell" id="appShell">
@@ -210,6 +210,17 @@
       <p>Deposited coordinates and residue records come from the Protein Data Bank. The route between unfolded and folded states is a deterministic teaching illustration, not a molecular-dynamics experiment.</p>
     </dialog>
 
-    <script type="module" src="/src/main.js"></script>
+    <script>
+      if (window.location.protocol === 'file:') {
+        const standalone = document.createElement('script');
+        standalone.src = './standalone/foldscape.js';
+        document.body.append(standalone);
+      }
+    </script>
+    <script type="module">
+      if (window.location.protocol !== 'file:') {
+        import('./src/main.js');
+      }
+    </script>
   </body>
 </html>

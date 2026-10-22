@@ -31,6 +31,10 @@ npm run dev
 npm exec vite -- --host 127.0.0.1 --port 4174
 ```
 
+也可以从 Finder 直接双击 `index.html`。这种方式会自动使用
+`standalone/foldscape.js`，不需要先启动服务器。每次修改 `src/` 后运行
+`npm run build`，会同时更新服务器构建和这个双击可用的独立脚本。
+
 ## 验证
 
 ```bash
