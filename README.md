@@ -36,12 +36,17 @@
 - residue 的统一主键为 `chainId:resSeq:insertionCode`，因此多链蛋白不会把相同
   编号的残基混为一谈。Surface 命中通过最近重原子映射回真实 residue。
 - Sequence 直接来自当前 PDB，显示真实氨基酸名称、化学类别、二级结构和
-  B-factor。多链同聚体显示代表链，但 badge 保留整个装配体总残基数。
+  B-factor。多链同聚体显示代表链，但 badge 保留整个装配体总残基数。条带始终
+  保持固定高度，已折叠的局部 residue 沿序列横轴显色，尚未折叠的 residue 保持
+  灰色，不再让整条 Sequence 同时纵向缩放。
+- residue 选择不再叠加一个容易被误认为原子的发光球。Cartoon / Trace 直接在
+  ribbon 上生成柔和的局部浅色过渡；Atoms / Sticks 更新目标实例颜色；Surface
+  使用局部材质高亮。
 - 四张结构说明卡现在由当前蛋白的真实 residue anchor 生成；连线会随相机旋转、
   Front / Top / Side 和视口尺寸实时重新投影。不存在的结构类型会自动隐藏。
 
 参考状态和截图位于 `docs/reference/`；本阶段的固定视口验收图位于
-`docs/reference/stage-3-phase-2/`。
+`docs/reference/stage-3-phase-2/` 与 `docs/reference/stage-3-phase-2b/`。
 
 ## 运行
 
@@ -83,6 +88,9 @@ npm run build
 - `src/structure/residue-data.js`：氨基酸名称、化学类别和二级结构标签。
 - `src/structure/sequence.js`：代表链、多链映射和 Sequence 边界。
 - `src/structure/annotations.js`：真实结构说明卡与 residue anchor 选择。
+- `src/folding/residue-foldedness.js`：阶段 3 坐标模型接入前的局部 foldedness
+  教学估计，保证 Sequence 不会整条同步显色。
+- `src/structure/selection-highlight.js`：不同表示方式共享的 residue 柔和高亮权重。
 - `test/`：数据、状态、PDB 解析、ribbon 几何和 Finder 直开测试。
 - `data/`：本地 PDB 结构数据。
 
@@ -93,7 +101,8 @@ Trace 和 Atoms 直接由这些记录生成；Sticks 中的键来自原子距离
 Surface 是为了交互速度生成的平滑等值面近似，并不是严格计算的溶剂可及表面。
 
 当前折叠滑块尚未改变 3D 坐标，Anatomy / Chemistry 也尚未显示已解析的
-DNA、配体和离子上下文。Sequence 的整体透明度目前只反映请求的教学进度；下一步
-会由确定性折叠模型提供每个 residue 的 foldedness。阶段之间的动画、能量路径和
-部分教学读数，在获得独立计算或实验依据前都必须明确标记为教学模型，不能描述成
-真实的分子动力学轨迹。
+DNA、配体和离子上下文。Sequence 目前的局部 foldedness 是根据 PDB 二级结构、
+残基化学类别和固定种子生成的确定性教学估计，并不是实验测得的逐残基折叠顺序；
+下一步会把它替换为统一 `FrameSnapshot` 中的逐残基 foldedness。阶段之间的动画、
+能量路径和部分教学读数，在获得独立计算或实验依据前都必须明确标记为教学模型，
+不能描述成真实的分子动力学轨迹。

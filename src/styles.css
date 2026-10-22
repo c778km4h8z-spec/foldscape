@@ -528,20 +528,17 @@ button { border: 0; background: none; }
 .force-item small { color: var(--muted); font-size: 10px; font-weight: 600; }
 
 .sequence-card { height: 158px; padding: 17px 15px 12px; overflow: hidden; }
-.sequence-strip { height: 28px; display: flex; overflow: hidden; margin-top: 16px; border-radius: 8px; background: #eeeae3; }
+.sequence-strip { --sequence-unfolded: #d9ddd8; height: 28px; display: flex; overflow: hidden; margin-top: 16px; border-radius: 8px; background: var(--sequence-unfolded); }
 .sequence-residue {
   min-width: 0;
   flex: 1 1 0;
   height: 100%;
   padding: 0;
-  background: var(--residue);
-  opacity: var(--residue-opacity);
-  transform: scaleY(var(--residue-scale));
-  transform-origin: center;
-  transition: opacity .12s ease, transform .12s ease, filter .12s ease;
+  background: color-mix(in srgb, var(--residue) var(--folded-percent), var(--sequence-unfolded));
+  transition: background-color .14s ease, filter .12s ease, box-shadow .12s ease;
 }
-.sequence-residue:hover, .sequence-residue.hovered { z-index: 2; opacity: 1; transform: scaleY(1.25); filter: brightness(1.13); }
-.sequence-residue.selected { z-index: 1; opacity: 1; transform: scaleY(1.15); filter: brightness(1.2) saturate(1.18); box-shadow: inset 1px 0 #fff, inset -1px 0 #fff; }
+.sequence-residue:hover, .sequence-residue.hovered { z-index: 2; filter: brightness(1.09) saturate(1.12); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .92); }
+.sequence-residue.selected { z-index: 1; filter: brightness(1.12) saturate(1.16); box-shadow: inset 1px 0 #fff, inset -1px 0 #fff, inset 0 -3px rgba(31, 28, 23, .16); }
 .sequence-residue.sequence-gap { border-left: 2px solid rgba(255, 255, 255, .95); }
 .sequence-scale { justify-content: space-between; margin-top: 7px; color: var(--quiet); font-size: 9px; }
 .residue-preview { display: flex; align-items: center; gap: 8px; margin-top: 9px; }

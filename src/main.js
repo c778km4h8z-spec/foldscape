@@ -1,5 +1,6 @@
 import { proteinById, proteins, stageForProgress, stages } from './data/proteins.js';
 import { getState, setState, subscribe } from './state.js';
+import { estimateResidueFoldedness, foldednessForDisplayResidue } from './folding/residue-foldedness.js';
 import { createAnnotationAnchors } from './structure/annotations.js';
 import { structureElements } from './structure/elements.js';
 import { hasLocalStructure, getLocalStructure } from './structure/local-structures.js';
@@ -176,7 +177,7 @@ function buildSequence(structure) {
     const gap = isSequenceGap(residues[index - 1], residue);
     return `<button
       class="sequence-residue${gap ? ' sequence-gap' : ''}"
-      style="--residue:${info.colour};--residue-opacity:1;--residue-scale:1"
+      style="--residue:${info.colour};--folded-percent:100%"
       data-residue-key="${residue.key}"
       title="${info.name} ${residue.resSeq} · Chain ${residue.chainId}"
       aria-label="${info.name} ${residue.resSeq}, Chain ${residue.chainId}"
@@ -205,13 +206,14 @@ function renderSequence(structure, state) {
   buildSequence(structure);
   const effectiveKey = state.hoveredResidueKey || state.selectedResidueKey;
   const displayKey = displayKeyForResidue(sequenceView, effectiveKey);
-  const foldedness = Math.max(0, Math.min(1, state.stage / 100));
+  const foldedness = estimateResidueFoldedness(structure, state.stage);
 
   $$('[data-residue-key]', $('#sequenceStrip')).forEach((button) => {
     button.classList.toggle('hovered', Boolean(state.hoveredResidueKey) && button.dataset.residueKey === displayKey);
     button.classList.toggle('selected', !state.hoveredResidueKey && Boolean(state.selectedResidueKey) && button.dataset.residueKey === displayKey);
-    button.style.setProperty('--residue-opacity', (0.28 + foldedness * 0.72).toFixed(3));
-    button.style.setProperty('--residue-scale', (0.52 + foldedness * 0.48).toFixed(3));
+    const residueFoldedness = foldednessForDisplayResidue(sequenceView, foldedness, button.dataset.residueKey);
+    button.style.setProperty('--folded-percent', `${(residueFoldedness * 100).toFixed(1)}%`);
+    button.dataset.folded = Math.round(residueFoldedness * 100);
   });
 
   const displayResidues = sequenceView?.displayResidues ?? [];

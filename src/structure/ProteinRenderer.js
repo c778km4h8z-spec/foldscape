@@ -4,6 +4,7 @@ import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { atomColour, colourContext, VDW_RADII } from './colours.js';
 import { backboneChains, inferCovalentBonds } from './pdb.js';
 import { buildBackboneGeometry } from './ribbon-geometry.js';
+import { mixSelectionTint, residueSelectionWeight } from './selection-highlight.js';
 
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
 const POINTER_INTERVAL_MS = 1000 / 30;
@@ -48,6 +49,36 @@ function materialForRibbon(kind = 'cartoon') {
     clearcoatRoughness: 0.24,
     side: THREE.DoubleSide,
   });
+}
+
+function addSpatialSelectionShader(material) {
+  const selectionUniforms = {
+    selectionActive: { value: 0 },
+    selectionCentre: { value: new THREE.Vector3() },
+    selectionRadius: { value: 0.1 },
+  };
+  material.userData.selectionUniforms = selectionUniforms;
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, selectionUniforms);
+    shader.vertexShader = `varying vec3 vSelectionLocalPosition;\n${shader.vertexShader}`
+      .replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\nvSelectionLocalPosition = position;',
+      );
+    shader.fragmentShader = `
+      uniform float selectionActive;
+      uniform vec3 selectionCentre;
+      uniform float selectionRadius;
+      varying vec3 vSelectionLocalPosition;
+    ${shader.fragmentShader}`.replace(
+      'vec4 diffuseColor = vec4( diffuse, opacity );',
+      `vec4 diffuseColor = vec4( diffuse, opacity );
+      float selectionDistance = distance(vSelectionLocalPosition, selectionCentre);
+      float selectionWeight = (1.0 - smoothstep(selectionRadius * 0.28, selectionRadius, selectionDistance)) * selectionActive;
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0, 0.91, 0.78), selectionWeight * 0.78);`,
+    );
+  };
+  material.customProgramCacheKey = () => 'foldscape-spatial-selection-v1';
 }
 
 function placeInstances(mesh, atoms, radiusScale, colourForAtom) {
@@ -124,23 +155,6 @@ export class ProteinRenderer {
 
     this.proteinRoot = new THREE.Group();
     this.scene.add(this.proteinRoot);
-    this.selectionMarker = new THREE.Mesh(
-      new THREE.SphereGeometry(1, 24, 16),
-      new THREE.MeshPhysicalMaterial({
-        color: 0xfff3ab,
-        emissive: 0xffa534,
-        emissiveIntensity: 0.65,
-        transparent: true,
-        opacity: 0.82,
-        roughness: 0.2,
-        clearcoat: 0.6,
-        depthWrite: false,
-      }),
-    );
-    this.selectionMarker.scale.setScalar(1.35);
-    this.selectionMarker.renderOrder = 20;
-    this.selectionMarker.visible = false;
-    this.scene.add(this.selectionMarker);
     this.raycaster = new THREE.Raycaster();
     this.pointer = new THREE.Vector2();
     this.ground = null;
@@ -206,7 +220,6 @@ export class ProteinRenderer {
     this.representationCache.clear();
     this.proteinRoot.clear();
     this.activeRepresentation = null;
-    this.selectionMarker.visible = false;
     if (this.ground) {
       this.scene.remove(this.ground);
       disposeObject(this.ground);
@@ -252,6 +265,8 @@ export class ProteinRenderer {
       });
       const mesh = new THREE.Mesh(geometry, material);
       mesh.userData.residueMappedGeometry = true;
+      mesh.userData.baseColours = new Float32Array(geometry.getAttribute('color').array);
+      mesh.userData.residueIndices = new Set(residues.map((residue) => residue.index));
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       group.add(mesh);
@@ -272,6 +287,8 @@ export class ProteinRenderer {
     const mesh = new THREE.InstancedMesh(sphere, material, atoms.length);
     placeInstances(mesh, atoms, radiusScale, (atom) => new THREE.Color(atomColour(atom, this.currentStructure, this.currentColourMode)));
     mesh.userData.instanceResidueKeys = atoms.map((atom) => this.currentStructure.residues[atom.residueIndex]?.key ?? null);
+    mesh.userData.instanceResidueIndices = atoms.map((atom) => atom.residueIndex);
+    mesh.userData.baseInstanceColours = new Float32Array(mesh.instanceColor.array);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     group.add(mesh);
@@ -282,7 +299,12 @@ export class ProteinRenderer {
     const group = this.buildAtoms(0.24);
     const bonds = inferCovalentBonds(this.currentStructure.atoms);
     const cylinder = new THREE.CylinderGeometry(1, 1, 1, 10, 1, false);
-    const material = new THREE.MeshPhysicalMaterial({ color: 0xc4c8ca, roughness: 0.35, metalness: 0.02 });
+    const material = new THREE.MeshPhysicalMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      roughness: 0.35,
+      metalness: 0.02,
+    });
     const mesh = new THREE.InstancedMesh(cylinder, material, bonds.length);
     const matrix = new THREE.Matrix4();
     bonds.forEach(([firstIndex, secondIndex], index) => {
@@ -295,9 +317,16 @@ export class ProteinRenderer {
         matrix,
       );
       mesh.setMatrixAt(index, matrix);
+      mesh.setColorAt(index, new THREE.Color(0xc4c8ca));
     });
     mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     mesh.userData.instanceAtomPairs = bonds;
+    mesh.userData.instanceResiduePairs = bonds.map(([firstIndex, secondIndex]) => [
+      this.currentStructure.atoms[firstIndex]?.residueIndex,
+      this.currentStructure.atoms[secondIndex]?.residueIndex,
+    ]);
+    mesh.userData.baseInstanceColours = new Float32Array(mesh.instanceColor.array);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     group.add(mesh);
@@ -317,6 +346,7 @@ export class ProteinRenderer {
       opacity: 0.96,
       side: THREE.DoubleSide,
     });
+    addSpatialSelectionShader(material);
     const surface = new MarchingCubes(44, material, false, true, 180000);
     surface.isolation = 76;
     const atoms = this.currentStructure.atoms.filter(({ element }) => element !== 'H');
@@ -416,18 +446,76 @@ export class ProteinRenderer {
 
   setSelection(residueKey) {
     this.selectedResidueKey = residueKey ?? null;
-    const residue = this.currentStructure?.residues.find((entry) => entry.key === residueKey);
-    if (!residue?.ca || !this.structureVisible) {
-      this.selectionMarker.visible = false;
-      return;
-    }
-    const { center } = this.currentStructure.bounds;
-    this.selectionMarker.position.set(
-      residue.ca.x - center.x,
-      residue.ca.y - center.y,
-      residue.ca.z - center.z,
-    );
-    this.selectionMarker.visible = true;
+    this.applySelectionHighlight();
+  }
+
+  applySelectionHighlight() {
+    if (!this.activeRepresentation) return;
+    const residue = this.currentStructure?.residues.find((entry) => entry.key === this.selectedResidueKey);
+    const selectedIndex = residue?.index ?? null;
+
+    this.activeRepresentation.traverse((object) => {
+      const colourAttribute = object.geometry?.getAttribute?.('color');
+      const residueAttribute = object.geometry?.getAttribute?.('residueIndex');
+      const baseColours = object.userData.baseColours;
+      const tint = new Float32Array(3);
+
+      if (colourAttribute && residueAttribute && baseColours) {
+        const containsSelection = Number.isFinite(selectedIndex)
+          && object.userData.residueIndices?.has(selectedIndex);
+        for (let vertex = 0; vertex < colourAttribute.count; vertex += 1) {
+          const offset = vertex * 3;
+          const weight = containsSelection
+            ? residueSelectionWeight(Math.round(residueAttribute.getX(vertex)), selectedIndex)
+            : 0;
+          mixSelectionTint(
+            baseColours[offset],
+            baseColours[offset + 1],
+            baseColours[offset + 2],
+            weight,
+            tint,
+          );
+          colourAttribute.setXYZ(vertex, tint[0], tint[1], tint[2]);
+        }
+        colourAttribute.needsUpdate = true;
+      }
+
+      const spatialUniforms = object.material?.userData?.selectionUniforms;
+      if (spatialUniforms) {
+        const active = Boolean(residue?.ca && this.structureVisible);
+        spatialUniforms.selectionActive.value = active ? 1 : 0;
+        if (active) {
+          spatialUniforms.selectionCentre.value.set(
+            (residue.ca.x - object.position.x) / object.scale.x,
+            (residue.ca.y - object.position.y) / object.scale.y,
+            (residue.ca.z - object.position.z) / object.scale.z,
+          );
+          spatialUniforms.selectionRadius.value = 4.6 / object.scale.x;
+        }
+      }
+
+      const instanceColours = object.instanceColor;
+      const baseInstanceColours = object.userData.baseInstanceColours;
+      const instanceResidueIndices = object.userData.instanceResidueIndices;
+      const instanceResiduePairs = object.userData.instanceResiduePairs;
+      if (instanceColours && baseInstanceColours && (instanceResidueIndices || instanceResiduePairs)) {
+        for (let instance = 0; instance < instanceColours.count; instance += 1) {
+          const offset = instance * 3;
+          const weight = instanceResidueIndices
+            ? (instanceResidueIndices[instance] === selectedIndex ? 1 : 0)
+            : (instanceResiduePairs[instance]?.includes(selectedIndex) ? 0.82 : 0);
+          mixSelectionTint(
+            baseInstanceColours[offset],
+            baseInstanceColours[offset + 1],
+            baseInstanceColours[offset + 2],
+            weight,
+            tint,
+          );
+          instanceColours.setXYZ(instance, tint[0], tint[1], tint[2]);
+        }
+        instanceColours.needsUpdate = true;
+      }
+    });
   }
 
   setAnnotationResidueKeys(residueKeys = {}) {
@@ -480,6 +568,7 @@ export class ProteinRenderer {
     }
     object.visible = true;
     this.activeRepresentation = object;
+    this.applySelectionHighlight();
     this.onStatus({ type: 'ready', message: 'Local PDB · WebGL' });
   }
 
@@ -561,8 +650,6 @@ export class ProteinRenderer {
     this.renderer.domElement.removeEventListener('pointerdown', this.boundPointerDown);
     this.renderer.domElement.removeEventListener('pointerup', this.boundPointerUp);
     this.clearStructure();
-    this.selectionMarker.geometry.dispose();
-    this.selectionMarker.material.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }
