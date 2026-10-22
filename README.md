@@ -5,7 +5,7 @@
 
 ## 当前完成度
 
-当前为 **阶段 1：浅色应用外壳**。
+当前为 **阶段 2：本地 Three.js 蛋白质结构渲染**。
 
 - 已采用 Vite + 原生 ES Modules，将数据、状态和页面逻辑分离。
 - 已重建浅色三栏布局、顶部模式切换、左右信息卡和底部时间线。
@@ -13,8 +13,17 @@
   Annotations on、300 K。
 - 已加入十个蛋白的集中式目录数据，以及 Stages / Elements、Live / About、
   主题、表示方式、相机、温度和时间线等外壳交互。
-- 中央蛋白质目前仍是阶段 1 的 SVG 占位结构；真正基于 PDB 原子记录的
-  Three.js 渲染器属于阶段 2，不能把当前占位图称为分子结构计算结果。
+- Three.js `0.185.1` 和 PDB 文本均打包在本地，服务器运行和 Finder 双击运行
+  都不依赖运行时网络。
+- `1UBI` 与 `3ENL` 已使用完整本地 PDB：解析原子、残基、链、B-factor 以及
+  HELIX / SHEET 记录，再生成有厚度、圆角、法线和逐顶点颜色的真实 3D ribbon。
+- 已实现 Cartoon、Surface、Trace、Atoms、Sticks 五种表示；支持二级结构、
+  残基化学性质、链和 B-factor 四种着色，以及 Front / Top / Side 相机预设、
+  轨道旋转、缩放、隐藏结构与 PNG 截图。
+- 灯光包含环境光、主光、补光和轮廓光；ribbon、原子和分子表面均使用 PBR
+  材质，并启用抗锯齿、色调映射、投影及接触阴影。
+- 其余八个目录蛋白仍保留明确的 SVG fallback，待阶段 3 下载并核对链与
+  生物学组装后再启用真实结构，当前不会错误复用 1UBI 或 3ENL。
 
 参考状态和截图位于 `docs/reference/`。
 
@@ -46,13 +55,21 @@ npm run build
 
 - `src/data/`：蛋白质目录和折叠阶段的集中数据。
 - `src/state.js`：应用的单一状态模型。
-- `src/main.js`：界面渲染与交互连接。
+- `src/main.js`：界面状态与 3D 渲染器之间的交互连接。
 - `src/styles.css`：布局、主题和组件视觉。
-- `test/`：无需浏览器即可运行的数据与状态测试。
-- `data/`：后续 3D 阶段使用的本地结构数据。
+- `src/structure/pdb.js`：PDB 固定列解析、主链拆分和共价键推断。
+- `src/structure/ribbon-geometry.js`：Catmull–Rom 中心线、稳定平行移动标架、
+  helix / sheet / loop 厚 ribbon 与 sheet 箭头。
+- `src/structure/ProteinRenderer.js`：Three.js 场景、五种表示、相机、灯光和阴影。
+- `src/structure/local-structures.js`：本地 PDB 来源和解析缓存。
+- `test/`：数据、状态、PDB 解析、ribbon 几何和 Finder 直开测试。
+- `data/`：本地 PDB 结构数据。
 
 ## 科学证据边界
 
-PDB 坐标、残基、B-factor 和结构记录可以作为真实结构数据。折叠阶段之间的动画、
-能量路径和部分教学读数，在获得独立计算或实验依据前都必须明确标记为教学模型，
-不能描述成真实的分子动力学轨迹。
+PDB 坐标、残基、B-factor 和 HELIX / SHEET 记录属于真实结构数据。Cartoon、
+Trace 和 Atoms 直接由这些记录生成；Sticks 中的键来自原子距离与共价半径推断；
+Surface 是为了交互速度生成的平滑等值面近似，并不是严格计算的溶剂可及表面。
+
+当前折叠滑块尚未改变 3D 坐标。阶段之间的动画、能量路径和部分教学读数，在获得
+独立计算或实验依据前都必须明确标记为教学模型，不能描述成真实的分子动力学轨迹。

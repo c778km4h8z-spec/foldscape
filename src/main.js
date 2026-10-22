@@ -1,10 +1,77 @@
 import { elements, proteinById, proteins, stageForProgress, stages } from './data/proteins.js';
 import { getState, setState, subscribe } from './state.js';
+import { hasLocalStructure, getLocalStructure } from './structure/local-structures.js';
+import { ProteinRenderer } from './structure/ProteinRenderer.js';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 
 let playbackTimer = null;
+let proteinRenderer = null;
+const rendererState = {
+  proteinId: null,
+  representation: null,
+  colourMode: null,
+  cameraPreset: null,
+  visible: null,
+};
+
+function updateRendererStatus({ type, message }) {
+  const status = $('#rendererStatus');
+  if (!status) return;
+  status.className = `renderer-status ${type || ''}`;
+  $('span', status).textContent = message;
+}
+
+function initialiseProteinRenderer() {
+  try {
+    proteinRenderer = new ProteinRenderer($('#proteinViewport'), { onStatus: updateRendererStatus });
+  } catch (error) {
+    console.error('Foldscape could not initialise WebGL.', error);
+    $('#viewerStage').classList.add('webgl-fallback');
+    updateRendererStatus({ type: 'fallback', message: 'WebGL unavailable · illustrated fallback' });
+  }
+}
+
+function syncProteinRenderer(state) {
+  const viewer = $('#viewerStage');
+  if (!proteinRenderer) return;
+
+  if (!hasLocalStructure(state.proteinId)) {
+    if (rendererState.proteinId !== state.proteinId) proteinRenderer.setStructure(null);
+    rendererState.proteinId = state.proteinId;
+    viewer.classList.remove('webgl-ready');
+    viewer.classList.add('webgl-fallback');
+    updateRendererStatus({ type: 'fallback', message: `${state.proteinId} local PDB arrives in Stage 3` });
+    return;
+  }
+
+  viewer.classList.remove('webgl-fallback');
+  if (rendererState.proteinId !== state.proteinId) {
+    updateRendererStatus({ type: 'loading', message: `Parsing ${state.proteinId} locally…` });
+    proteinRenderer.setStructure(getLocalStructure(state.proteinId));
+    rendererState.proteinId = state.proteinId;
+    rendererState.cameraPreset = null;
+  }
+  if (rendererState.representation !== state.representation) {
+    proteinRenderer.setRepresentation(state.representation);
+    rendererState.representation = state.representation;
+  }
+  if (rendererState.colourMode !== state.colourMode) {
+    proteinRenderer.setColourMode(state.colourMode);
+    rendererState.colourMode = state.colourMode;
+  }
+  if (rendererState.cameraPreset !== state.cameraPreset) {
+    proteinRenderer.setCameraPreset(state.cameraPreset, true);
+    rendererState.cameraPreset = state.cameraPreset;
+  }
+  const visible = !Boolean(state.structureHidden);
+  if (rendererState.visible !== visible) {
+    proteinRenderer.setVisible(visible);
+    rendererState.visible = visible;
+  }
+  viewer.classList.add('webgl-ready');
+}
 
 function thumbnailMarkup(protein) {
   return `<span class="mini-protein" style="--mini:${protein.accent};--mini-soft:${protein.accentSoft}" aria-hidden="true"><i></i><b></b><em></em></span>`;
@@ -170,6 +237,7 @@ function render(state) {
   $('#nativeContactsText').innerHTML = `${Math.round(progress)}% of native contacts<br/>formed`;
   $('#proteinPlaceholder').style.setProperty('--protein-scale', `${0.86 + Math.min(protein.length, 436) / 436 * 0.14}`);
   $('#residuePreview strong').textContent = `Residue ${state.selectedResidue}`;
+  syncProteinRenderer(state);
 }
 
 function stopPlayback() {
@@ -201,7 +269,11 @@ function bindEvents() {
   $$('.subnav-button').forEach((button) => button.addEventListener('click', () => setState({ leftTab: button.dataset.leftTab })));
   $$('.detail-tab').forEach((button) => button.addEventListener('click', () => setState({ rightTab: button.dataset.rightTab })));
   $$('.representation-button').forEach((button) => button.addEventListener('click', () => setState({ representation: button.dataset.representation })));
-  $$('.camera-presets button').forEach((button) => button.addEventListener('click', () => setState({ cameraPreset: button.dataset.camera })));
+  $$('.camera-presets button').forEach((button) => button.addEventListener('click', () => {
+    proteinRenderer?.setCameraPreset(button.dataset.camera, true);
+    rendererState.cameraPreset = button.dataset.camera;
+    setState({ cameraPreset: button.dataset.camera });
+  }));
   $('#themeButton').addEventListener('click', () => setState({ theme: getState().theme === 'light' ? 'dark' : 'light' }));
   $('#colourMode').addEventListener('change', (event) => setState({ colourMode: event.target.value }));
   $('#annotationButton').addEventListener('click', () => setState({ showAnnotations: !getState().showAnnotations }));
@@ -214,8 +286,16 @@ function bindEvents() {
   $('#stepForward').addEventListener('click', () => { stopPlayback(); setState({ stage: Math.min(100, getState().stage + 10) }); });
   $('#playButton').addEventListener('click', () => getState().playing ? stopPlayback() : startPlayback());
   $('#speedSelect').addEventListener('change', (event) => setState({ speed: Number(event.target.value) }));
-  $('#resetView').addEventListener('click', () => setState({ cameraPreset: 'front' }));
-  $('#saveScreenshot').addEventListener('click', () => window.dispatchEvent(new CustomEvent('foldscape:screenshot')));
+  $('#resetView').addEventListener('click', () => {
+    proteinRenderer?.setCameraPreset('front', true);
+    rendererState.cameraPreset = 'front';
+    setState({ cameraPreset: 'front' });
+  });
+  $('#saveScreenshot').addEventListener('click', () => {
+    if (proteinRenderer && hasLocalStructure(getState().proteinId)) {
+      proteinRenderer.downloadScreenshot(`foldscape-${getState().proteinId.toLowerCase()}.png`);
+    }
+  });
 
   const dialog = $('#aboutDialog');
   $('#helpButton').addEventListener('click', () => dialog.showModal());
@@ -224,5 +304,6 @@ function bindEvents() {
 }
 
 subscribe(render);
+initialiseProteinRenderer();
 bindEvents();
 render(getState());
