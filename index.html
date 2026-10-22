@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#07101f" />
+    <title>Foldscape · Protein Folding Explorer</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <div class="brand-lockup">
+          <div class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></div>
+          <div>
+            <div class="brand-name">Foldscape</div>
+            <div class="brand-subtitle">Protein Folding Explorer</div>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <span class="model-badge" id="modelBadge"><span class="live-dot"></span>Loading local structure…</span>
+          <button class="icon-button" id="aboutButton" title="About this app" type="button">?</button>
+        </div>
+      </header>
+
+      <main class="workspace">
+        <aside class="library-panel panel">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">Structure library</p>
+              <h1>Choose a protein</h1>
+            </div>
+            <span class="count-pill" id="proteinCount">10</span>
+          </div>
+          <label class="search-box">
+            <span>⌕</span>
+            <input id="proteinSearch" type="search" placeholder="Search proteins" autocomplete="off" />
+          </label>
+          <div class="protein-list" id="proteinList"></div>
+          <div class="library-note">
+            <span class="note-icon">i</span>
+            <p>Native coordinates come from the <a href="https://www.rcsb.org/" target="_blank" rel="noreferrer">Protein Data Bank</a>. The path between unfolded and folded is an illustrated teaching model, not a molecular-dynamics trajectory.</p>
+          </div>
+        </aside>
+
+        <section class="viewer-column">
+          <div class="mode-tabs panel" role="tablist" aria-label="Explorer mode">
+            <button class="mode-tab" data-mode="fold" role="tab" type="button">Fold <span>watch the chain find its shape</span></button>
+            <button class="mode-tab active" data-mode="anatomy" role="tab" type="button">Anatomy <span>helices, sheets, and loops</span></button>
+            <button class="mode-tab" data-mode="chemistry" role="tab" type="button">Chemistry <span>see residue chemistry</span></button>
+          </div>
+
+          <div class="hero-grid">
+            <section class="viewer-card panel">
+              <div class="viewer-toolbar">
+                <div class="toolbar-title">
+                  <span class="status-dot"></span>
+                  <span id="viewerTitle">Enolase</span>
+                  <span class="pdb-code" id="viewerPdb">3ENL</span>
+                </div>
+                <div class="toolbar-actions">
+                  <div class="segmented" id="representationControls" aria-label="Representation">
+                    <button class="segment active" data-representation="cartoon" type="button">Cartoon</button>
+                    <button class="segment" data-representation="surface" type="button">Surface</button>
+                    <button class="segment" data-representation="trace" type="button">Trace</button>
+                    <button class="segment" data-representation="atoms" type="button">Atoms</button>
+                  </div>
+                  <button class="tool-button" id="autoRotateButton" type="button">↻ <span>Auto</span></button>
+                </div>
+              </div>
+              <div class="stage-banner">
+                <div>
+                  <p class="eyebrow" id="stageEyebrow">Anatomy lens</p>
+                  <h2 id="stageTitle">Native state</h2>
+                  <p id="stageDescription">This is the PDB coordinate frame, shown as a teaching cartoon.</p>
+                </div>
+                <div class="stage-progress"><span id="stageProgressFill"></span></div>
+              </div>
+              <div class="canvas-wrap" id="canvasWrap">
+                <canvas id="proteinCanvas" aria-label="Interactive protein folding view"></canvas>
+                <div class="canvas-loading hidden" id="canvasLoading">Preparing structure view…</div>
+                <div class="terminus-label" id="labelN">N</div>
+                <div class="terminus-label c" id="labelC">C</div>
+                <div class="core-label" id="labelCore">hydrophobic core</div>
+                <div class="canvas-hint" id="canvasHint">Drag to rotate · scroll to zoom · space to play</div>
+                <div class="canvas-overlay-left" id="legendChips"></div>
+                <div class="orientation-cube" id="orientationCube" aria-hidden="true"><span>TOP</span><b></b><i></i></div>
+              </div>
+              <div class="view-controls">
+                <div class="view-buttons">
+                  <button class="view-button active" data-view="front" type="button">Front</button>
+                  <button class="view-button" data-view="top" type="button">Top</button>
+                  <button class="view-button" data-view="side" type="button">Side</button>
+                  <button class="view-button" data-view="reset" type="button">Reset view</button>
+                </div>
+                <div class="check-controls">
+                  <label><input type="checkbox" id="bondsToggle" /> <span>Hydrogen bonds</span></label>
+                  <label><input type="checkbox" id="annotationsToggle" checked /> <span>Annotations</span></label>
+                </div>
+              </div>
+            </section>
+
+            <aside class="insight-column">
+              <section class="funnel-card panel">
+                <div class="card-heading">
+                  <div><p class="eyebrow">Energy landscape</p><h3>Folding funnel</h3></div>
+                  <span class="info-badge" title="Illustrative energy model">i</span>
+                </div>
+                <div class="funnel-graphic" id="funnelGraphic" aria-label="Illustration of a folding funnel">
+                  <div class="funnel-surface"></div>
+                  <div class="funnel-path"><span></span><span></span><span></span><span></span></div>
+                  <div class="funnel-bead" id="funnelBead"></div>
+                  <div class="funnel-label top">high energy</div>
+                  <div class="funnel-label bottom">native state</div>
+                </div>
+                <div class="funnel-axis"><span>Unfolded</span><span>Fraction native contacts</span><span>Folded</span></div>
+                <p class="microcopy">The funnel shape is computed from this chain. Energy values are a size-based teaching estimate, not a calorimetry measurement.</p>
+              </section>
+
+              <section class="forces-card panel">
+                <div class="card-heading"><div><p class="eyebrow">Live from coordinates</p><h3>What holds it together</h3></div></div>
+                <div class="force-grid" id="forceGrid"></div>
+              </section>
+
+              <section class="temperature-card panel">
+                <div class="temperature-line"><div><p class="eyebrow">Thermal lens</p><h3>Temperature</h3></div><strong><span id="temperatureValue">300</span> K</strong></div>
+                <input id="temperatureSlider" type="range" min="260" max="380" value="300" />
+                <div class="temperature-scale"><span>260 K</span><span>melts ≈ <b id="meltingValue">369</b> K</span><span>380 K</span></div>
+              </section>
+            </aside>
+          </div>
+
+          <section class="timeline-card panel">
+            <div class="timeline-header">
+              <div><p class="eyebrow">Illustrated folding pathway</p><h3>From chain to structure</h3></div>
+              <div class="timeline-actions">
+                <button class="round-button" id="jumpStart" title="Back to start" type="button">↤</button>
+                <button class="round-button" id="stepBack" title="Step back" type="button">‹</button>
+                <button class="play-button" id="playButton" type="button"><span class="play-icon">▶</span><span id="playLabel">Play</span></button>
+                <button class="round-button" id="stepForward" title="Step forward" type="button">›</button>
+                <button class="round-button" id="jumpEnd" title="Jump to folded state" type="button">↦</button>
+              </div>
+              <label class="speed-control">Speed <select id="speedSelect"><option value="1">1×</option><option value="1.5">1.5×</option><option value="2">2×</option></select></label>
+            </div>
+            <input class="timeline-slider" id="timelineSlider" type="range" min="0" max="100" value="100" />
+            <div class="stage-labels" id="stageLabels"></div>
+          </section>
+
+          <section class="lower-grid">
+            <section class="metrics-card panel">
+              <div class="card-heading"><div><p class="eyebrow">Measurements</p><h3>Live structure metrics</h3></div><span class="model-pill">model output</span></div>
+              <div class="metrics-grid" id="metricsGrid"></div>
+            </section>
+            <section class="sequence-card panel">
+              <div class="card-heading">
+                <div><p class="eyebrow">Primary sequence</p><h3 id="sequenceHeading">436 residues</h3></div>
+                <span class="sequence-hint" id="sequenceHint">Hover a residue</span>
+              </div>
+              <div class="sequence-legend" id="sequenceLegend"></div>
+              <div class="sequence-track" id="sequenceTrack"></div>
+              <div class="sequence-tooltip" id="sequenceTooltip"></div>
+            </section>
+          </section>
+        </section>
+      </main>
+
+      <footer class="footer-note">A visual teaching model · real PDB structures, illustrated pathway · <button id="footerAbout" type="button">How this works</button></footer>
+    </div>
+
+    <dialog id="aboutDialog" class="about-dialog">
+      <button class="dialog-close" id="closeAbout" aria-label="Close" type="button">×</button>
+      <p class="eyebrow">About Foldscape</p>
+      <h2>Real coordinates, an illustrated journey.</h2>
+      <p>Native shapes are Cα traces from the Protein Data Bank. The movie from a floppy chain to that shape is a deterministic teaching path — useful for intuition, not a recording of how the molecule actually folded in water.</p>
+      <div class="about-columns">
+        <div><strong>Real in this demo</strong><span>PDB Cα coordinates, residue identities, native-state geometry, and HELIX / SHEET assignments stored in the PDB record.</span></div>
+        <div><strong>Illustrated</strong><span>Folding order, energy landscape, hydrogen-bond counts, thermal unfolding, and the pathway between states.</span></div>
+      </div>
+      <p class="dialog-footnote">Inspired by the public Foldscape explorer: structures from PDB, folding path modelled. Native Cα traces are rendered as a depth-sorted local cartoon; the movie between unfolded and folded is still a teaching path.</p>
+    </dialog>
+
+    <script src="./main.js"></script>
+  </body>
+</html>
