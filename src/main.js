@@ -1,5 +1,6 @@
-import { elements, proteinById, proteins, stageForProgress, stages } from './data/proteins.js';
+import { proteinById, proteins, stageForProgress, stages } from './data/proteins.js';
 import { getState, setState, subscribe } from './state.js';
+import { structureElements } from './structure/elements.js';
 import { hasLocalStructure, getLocalStructure } from './structure/local-structures.js';
 import { ProteinRenderer } from './structure/ProteinRenderer.js';
 
@@ -23,33 +24,41 @@ function updateRendererStatus({ type, message }) {
   $('span', status).textContent = message;
 }
 
+function updateStructureError(message = '') {
+  const error = $('#structureError');
+  if (!error) return;
+  $('span', error).textContent = message;
+}
+
 function initialiseProteinRenderer() {
   try {
     proteinRenderer = new ProteinRenderer($('#proteinViewport'), { onStatus: updateRendererStatus });
   } catch (error) {
     console.error('Foldscape could not initialise WebGL.', error);
     $('#viewerStage').classList.add('webgl-fallback');
-    updateRendererStatus({ type: 'fallback', message: 'WebGL unavailable · illustrated fallback' });
+    updateStructureError('This browser could not start the local WebGL renderer.');
+    updateRendererStatus({ type: 'fallback', message: 'WebGL unavailable' });
   }
 }
 
-function syncProteinRenderer(state) {
+function syncProteinRenderer(state, structure, structureFailure = null) {
   const viewer = $('#viewerStage');
   if (!proteinRenderer) return;
 
-  if (!hasLocalStructure(state.proteinId)) {
+  if (!structure) {
     if (rendererState.proteinId !== state.proteinId) proteinRenderer.setStructure(null);
     rendererState.proteinId = state.proteinId;
     viewer.classList.remove('webgl-ready');
     viewer.classList.add('webgl-fallback');
-    updateRendererStatus({ type: 'fallback', message: `${state.proteinId} local PDB arrives in Stage 3` });
+    updateStructureError(structureFailure?.message || `${state.proteinId} has no valid local PDB structure.`);
+    updateRendererStatus({ type: 'fallback', message: `${state.proteinId} structure error` });
     return;
   }
 
   viewer.classList.remove('webgl-fallback');
   if (rendererState.proteinId !== state.proteinId) {
     updateRendererStatus({ type: 'loading', message: `Parsing ${state.proteinId} locally…` });
-    proteinRenderer.setStructure(getLocalStructure(state.proteinId));
+    proteinRenderer.setStructure(structure);
     rendererState.proteinId = state.proteinId;
     rendererState.cameraPreset = null;
   }
@@ -94,7 +103,7 @@ function renderProteinList(query = '') {
   }));
 }
 
-function renderLeftPanel(state) {
+function renderLeftPanel(state, structure) {
   const isStages = state.leftTab === 'stages';
   $('#leftPanelTitle').textContent = isStages ? 'Folding stages' : 'Structural elements';
   if (isStages) {
@@ -113,12 +122,13 @@ function renderLeftPanel(state) {
     return;
   }
 
-  $('#stageList').innerHTML = elements.map((element) => `
+  $('#stageList').innerHTML = structureElements(structure).map((element) => `
     <div class="element-row">
-      <span class="element-symbol" style="--element:${element.colour}">${element.symbol}</span>
-      <span class="stage-copy"><strong>${element.name}</strong><small>${element.subtitle}</small></span>
+      <span class="element-swatch" style="--element:${element.colour}" aria-hidden="true"></span>
+      <span class="element-name">${element.name}</span>
+      <span class="element-percent">${element.percentage}%</span>
     </div>
-  `).join('');
+  `).join('') || '<p class="empty-state">No resolved structural elements.</p>';
 }
 
 function residueColour(index) {
@@ -222,8 +232,16 @@ function updateStaticControls(state) {
 function render(state) {
   const protein = proteinById(state.proteinId);
   const progress = Math.max(0, Math.min(100, state.stage));
+  let structure = null;
+  let structureFailure = null;
+  try {
+    structure = getLocalStructure(state.proteinId);
+  } catch (error) {
+    structureFailure = error;
+    console.error(`Foldscape could not parse ${state.proteinId}.`, error);
+  }
   renderProteinList($('#proteinSearch').value);
-  renderLeftPanel(state);
+  renderLeftPanel(state, structure);
   renderSequence(protein);
   renderForces(protein, progress);
   renderMetrics(protein, progress);
@@ -235,9 +253,8 @@ function render(state) {
   $('#energyValue').textContent = energy;
   $('#energyPill').textContent = `ΔG ≈ ${energy} kcal/mol`;
   $('#nativeContactsText').innerHTML = `${Math.round(progress)}% of native contacts<br/>formed`;
-  $('#proteinPlaceholder').style.setProperty('--protein-scale', `${0.86 + Math.min(protein.length, 436) / 436 * 0.14}`);
   $('#residuePreview strong').textContent = `Residue ${state.selectedResidue}`;
-  syncProteinRenderer(state);
+  syncProteinRenderer(state, structure, structureFailure);
 }
 
 function stopPlayback() {

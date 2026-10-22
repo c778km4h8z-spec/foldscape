@@ -6,13 +6,6 @@ export const stages = [
   { id: 5, name: 'Native State', short: 'Native', subtitle: 'Functional shape', marker: 88, description: 'Every atom sits where the experiment found it. The protein can now do its job.' },
 ];
 
-export const elements = [
-  { name: 'Alpha helix', subtitle: 'Coiled backbone', colour: '#f35f62', symbol: 'α' },
-  { name: 'Beta sheet', subtitle: 'Aligned strands', colour: '#3d79ef', symbol: 'β' },
-  { name: 'Flexible loop', subtitle: 'Mobile connector', colour: '#34bea7', symbol: '⌁' },
-  { name: 'Hydrophobic core', subtitle: 'Buried side chains', colour: '#f39a36', symbol: '●' },
-];
-
 const ubiquitinSequence = 'MQIFVKTLTGKTITLEVEPSDTIENVKAKIQDKEGIPPDQQRLIFAGKQLEDGRTLSDYNIQKESTLHLVLRLRGG';
 
 export const proteins = [

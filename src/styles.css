@@ -267,8 +267,10 @@ button { border: 0; background: none; }
 .stage-copy strong { overflow: hidden; font-size: 11px; white-space: nowrap; text-overflow: ellipsis; }
 .stage-copy small { overflow: hidden; color: var(--muted); font-size: 9px; white-space: nowrap; text-overflow: ellipsis; }
 .stage-percent { min-width: 33px; padding: 5px 7px; border-radius: 999px; color: var(--muted); background: #f0ede7; font-size: 9px; font-weight: 700; text-align: center; }
-.element-row { grid-template-columns: 34px minmax(0, 1fr); }
-.element-symbol { width: 26px; height: 26px; display: grid; place-items: center; margin-left: 3px; border-radius: 9px; color: var(--element); background: color-mix(in srgb, var(--element) 13%, transparent); font-size: 13px; font-weight: 800; }
+.element-row { min-height: 34px; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 10px; padding: 3px 5px 3px 0; }
+.element-swatch { width: 10px; height: 10px; margin-left: 1px; border-radius: 3px; background: var(--element); }
+.element-name { font-size: 11px; }
+.element-percent { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 
 .temperature-card { height: 116px; padding: 12px 15px 8px; overflow: hidden; }
 .temperature-title { gap: 7px; }
@@ -349,32 +351,23 @@ button { border: 0; background: none; }
 .renderer-status i { width: 6px; height: 6px; border-radius: 50%; background: var(--mint); box-shadow: 0 0 0 3px rgba(54, 191, 168, .13); }
 .renderer-status.loading i { background: var(--orange); animation: renderer-pulse 1s ease-in-out infinite; }
 .renderer-status.fallback i { background: var(--coral); }
-.viewer-stage.webgl-ready .protein-placeholder { opacity: 0; pointer-events: none; }
 .viewer-stage.webgl-fallback .protein-viewport { display: none; }
 .viewer-stage.hide-structure .protein-viewport { opacity: .08; }
 @keyframes renderer-pulse { 50% { opacity: .35; transform: scale(.72); } }
-.protein-placeholder {
-  --protein-scale: 1;
+.structure-error {
   position: absolute;
-  left: 8%;
-  top: 3%;
-  width: 84%;
-  height: 92%;
-  transform: scale(var(--protein-scale));
-  transform-origin: 50% 54%;
-  opacity: 1;
-  transition: transform .35s ease, opacity .25s ease, filter .25s ease;
+  z-index: 5;
+  inset: 0;
+  display: none;
+  place-content: center;
+  gap: 8px;
+  padding: 80px;
+  color: var(--muted);
+  text-align: center;
 }
-.viewer-stage[data-camera="top"] .protein-placeholder { transform: scale(var(--protein-scale)) rotate(-18deg) scaleY(.82); }
-.viewer-stage[data-camera="side"] .protein-placeholder { transform: scale(var(--protein-scale)) scaleX(.72) rotate(8deg); }
-.viewer-stage[data-representation="surface"] .protein-placeholder { filter: blur(.8px) saturate(.8); opacity: .72; }
-.viewer-stage[data-representation="trace"] .protein-placeholder { filter: saturate(.8); opacity: .77; }
-.viewer-stage[data-representation="atoms"] .protein-placeholder { filter: contrast(1.15) saturate(1.25); }
-.viewer-stage[data-representation="sticks"] .protein-placeholder { filter: contrast(1.3); opacity: .82; }
-.viewer-stage[data-colour="chemistry"] .protein-placeholder { filter: hue-rotate(54deg) saturate(1.15); }
-.viewer-stage[data-colour="chain"] .protein-placeholder { filter: hue-rotate(155deg) saturate(.8); }
-.viewer-stage[data-colour="bfactor"] .protein-placeholder { filter: hue-rotate(280deg) saturate(1.2); }
-.viewer-stage.hide-structure .protein-placeholder { opacity: .08; }
+.structure-error strong { color: var(--ink); font-size: 17px; }
+.structure-error span { max-width: 330px; font-size: 11px; line-height: 1.5; }
+.viewer-stage.webgl-fallback .structure-error { display: grid; }
 
 .representation-rail {
   position: absolute;

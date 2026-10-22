@@ -79,6 +79,8 @@ function dimensionsFor(residues, floatingIndex, kind) {
   const index = Math.min(residues.length - 1, Math.max(0, Math.round(floatingIndex)));
   const secondary = residues[index].secondary;
   if (secondary === 'H') return { width: 1.12, depth: 0.46, shape: 'ribbon' };
+  if (secondary === 'G') return { width: 0.92, depth: 0.41, shape: 'ribbon' };
+  if (secondary === 'I') return { width: 1.18, depth: 0.48, shape: 'ribbon' };
   if (secondary === 'E') {
     const run = sheetRunProgress(residues, index);
     let width = 1.28;

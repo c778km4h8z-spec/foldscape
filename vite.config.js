@@ -5,8 +5,8 @@ import { defineConfig } from 'vite';
 export default defineConfig({
   base: './',
   build: {
-    // Three.js and both local PDB files deliberately ship offline in one chunk.
-    chunkSizeWarningLimit: 1100,
+    // Three.js and all ten local PDB files deliberately ship offline in one chunk.
+    chunkSizeWarningLimit: 6000,
   },
   plugins: [
     {

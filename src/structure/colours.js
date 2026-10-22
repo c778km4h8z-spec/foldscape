@@ -1,4 +1,10 @@
-export const SECONDARY_COLOURS = { H: '#ee1f2b', E: '#1749d2', C: '#07956f' };
+export const SECONDARY_COLOURS = {
+  H: '#ee1f2b',
+  E: '#1749d2',
+  G: '#f36f56',
+  I: '#9866d8',
+  C: '#07956f',
+};
 
 const CHEMISTRY = {
   hydrophobic: new Set(['A', 'V', 'I', 'L', 'M', 'F', 'W', 'Y']),

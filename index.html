@@ -89,26 +89,10 @@
             <div class="viewer-stage" id="viewerStage">
               <div class="protein-viewport" id="proteinViewport" aria-live="polite"></div>
               <div class="renderer-status" id="rendererStatus"><i></i><span>Loading local structure…</span></div>
-              <svg class="protein-placeholder" id="proteinPlaceholder" viewBox="0 0 900 620" role="img" aria-label="Stage one protein structure placeholder">
-                <defs>
-                  <linearGradient id="helixPaint" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#ff6c69"/><stop offset=".5" stop-color="#ed171d"/><stop offset="1" stop-color="#ad0711"/></linearGradient>
-                  <linearGradient id="sheetPaint" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#5b80ff"/><stop offset=".52" stop-color="#153fd3"/><stop offset="1" stop-color="#08218b"/></linearGradient>
-                  <linearGradient id="loopPaint" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#50d0b0"/><stop offset=".5" stop-color="#07916d"/><stop offset="1" stop-color="#006248"/></linearGradient>
-                  <filter id="proteinShadow" x="-30%" y="-30%" width="160%" height="180%"><feDropShadow dx="0" dy="13" stdDeviation="10" flood-color="#394137" flood-opacity=".25"/></filter>
-                  <filter id="softBlur"><feGaussianBlur stdDeviation="13"/></filter>
-                </defs>
-                <ellipse cx="475" cy="545" rx="235" ry="28" fill="#8c887f" opacity=".16" filter="url(#softBlur)"/>
-                <g filter="url(#proteinShadow)" fill="none" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M178 356C135 314 165 242 228 261s79-67 131-40 6 90 49 109 99-18 118 36" stroke="url(#loopPaint)" stroke-width="19"/>
-                  <path d="M522 363c36-74 112-48 112-106 0-43 48-64 92-22 34 33 6 72 35 99" stroke="url(#loopPaint)" stroke-width="19"/>
-                  <path d="M281 394c-33-13-47-49-28-78 20-29 64-29 83-1 18 29 1 65-31 78-30 12-49 45-28 71 22 27 66 21 81-11" stroke="url(#helixPaint)" stroke-width="35"/>
-                  <path d="M603 373c-31-15-43-52-22-80 21-27 65-25 82 5 17 29-2 64-35 75-31 10-51 41-31 69 20 29 64 27 82 0" stroke="url(#helixPaint)" stroke-width="35"/>
-                  <path d="M350 413l102-86 8 27-93 96z" fill="url(#sheetPaint)" stroke="none"/>
-                  <path d="M404 469l112-92 8 28-103 100z" fill="url(#sheetPaint)" stroke="none"/>
-                  <path d="M470 483l92-72 10 29-82 78z" fill="url(#sheetPaint)" stroke="none"/>
-                  <path d="M181 356c42 33 73 50 96 78M358 453c19 26 56 30 74 16M514 467c24 40 68 43 92 1M677 441c51-15 81-45 84-107" stroke="url(#loopPaint)" stroke-width="19"/>
-                </g>
-              </svg>
+              <div class="structure-error" id="structureError" role="alert">
+                <strong>3D structure unavailable</strong>
+                <span>The local PDB structure could not be rendered.</span>
+              </div>
 
               <div class="representation-rail" id="representationControls" aria-label="Structure representation">
                 <button class="representation-button active" data-representation="cartoon" type="button"><span class="representation-icon">≈</span><span>Cartoon</span></button>

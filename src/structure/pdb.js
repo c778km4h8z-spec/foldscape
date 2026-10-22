@@ -2,7 +2,10 @@ const THREE_TO_ONE = {
   ALA: 'A', ARG: 'R', ASN: 'N', ASP: 'D', CYS: 'C', GLN: 'Q', GLU: 'E', GLY: 'G',
   HIS: 'H', ILE: 'I', LEU: 'L', LYS: 'K', MET: 'M', PHE: 'F', PRO: 'P', SER: 'S',
   THR: 'T', TRP: 'W', TYR: 'Y', VAL: 'V', SEC: 'U', PYL: 'O', ASX: 'B', GLX: 'Z',
+  MSE: 'M', HYP: 'P', CSO: 'C', SEP: 'S', TPO: 'T', PTR: 'Y',
 };
+
+const WATER_NAMES = new Set(['HOH', 'WAT', 'DOD']);
 
 const COVALENT_RADII = {
   H: 0.31, C: 0.76, N: 0.71, O: 0.66, F: 0.57, P: 1.07, S: 1.05,
@@ -28,8 +31,10 @@ function elementFromAtomName(atomName) {
 
 function parseSecondaryRange(line) {
   if (line.startsWith('HELIX ')) {
+    const helixClass = integer(line.slice(38, 40));
     return {
-      type: 'H',
+      type: helixClass === 5 ? 'G' : helixClass === 3 ? 'I' : 'H',
+      helixClass,
       startChain: line.slice(19, 20).trim() || '_',
       startSeq: integer(line.slice(21, 25)),
       endChain: line.slice(31, 32).trim() || '_',
@@ -69,20 +74,42 @@ function computeBounds(atoms) {
 
 export function parsePdb(text, options = {}) {
   const includeHetatm = Boolean(options.includeHetatm);
+  const includeProteinHetatm = Boolean(options.includeProteinHetatm);
+  const includeWater = Boolean(options.includeWater);
+  const selectedModel = options.model ?? 1;
   const requestedChains = options.chains ? new Set(options.chains) : null;
   const secondaryRanges = [];
   const residues = [];
   const residueMap = new Map();
   const atoms = [];
   let pdbId = '';
+  let currentModel = 1;
+  let hasExplicitModels = false;
 
   for (const line of text.split(/\r?\n/)) {
     if (line.startsWith('HEADER')) pdbId = line.slice(62, 66).trim();
     const secondary = parseSecondaryRange(line);
     if (secondary) secondaryRanges.push(secondary);
 
+    if (line.startsWith('MODEL ')) {
+      hasExplicitModels = true;
+      currentModel = integer(line.slice(10, 14));
+      continue;
+    }
+    if (line.startsWith('ENDMDL')) {
+      if (hasExplicitModels && currentModel === selectedModel) break;
+      continue;
+    }
+    if (hasExplicitModels && currentModel !== selectedModel) continue;
+
     const record = line.slice(0, 6).trim();
-    if (record !== 'ATOM' && !(includeHetatm && record === 'HETATM')) continue;
+    if (record !== 'ATOM' && record !== 'HETATM') continue;
+
+    const resName = line.slice(17, 20).trim().toUpperCase();
+    if (record === 'HETATM') {
+      if (!includeWater && WATER_NAMES.has(resName)) continue;
+      if (!includeHetatm && !(includeProteinHetatm && isProteinResidueName(resName))) continue;
+    }
 
     const altLoc = line.slice(16, 17).trim();
     if (altLoc && altLoc !== 'A') continue;
@@ -91,7 +118,6 @@ export function parsePdb(text, options = {}) {
 
     const resSeq = integer(line.slice(22, 26));
     const insertionCode = line.slice(26, 27).trim();
-    const resName = line.slice(17, 20).trim().toUpperCase();
     const residueKey = `${chainId}:${resSeq}:${insertionCode}`;
     let residue = residueMap.get(residueKey);
     if (!residue) {
@@ -104,6 +130,7 @@ export function parsePdb(text, options = {}) {
         resName,
         oneLetter: THREE_TO_ONE[resName] || 'X',
         secondary: 'C',
+        isHetatm: record === 'HETATM',
         atoms: [],
         atomByName: Object.create(null),
       };
@@ -111,14 +138,20 @@ export function parsePdb(text, options = {}) {
       residues.push(residue);
     }
 
+    if (record === 'ATOM') residue.isHetatm = false;
     const atomName = line.slice(12, 16).trim().toUpperCase();
-    if (residue.atomByName[atomName]) continue;
     const element = (line.slice(76, 78).trim() || elementFromAtomName(atomName)).toUpperCase();
+    const occupancy = decimal(line.slice(54, 60));
+    const selectionScore = (altLoc === '' ? 2 : 1) + occupancy;
+    const existingAtom = residue.atomByName[atomName];
+    if (existingAtom && existingAtom.selectionScore >= selectionScore) continue;
     const atom = {
-      index: atoms.length,
+      index: existingAtom?.index ?? atoms.length,
       serial: integer(line.slice(6, 11)),
       name: atomName,
       element,
+      recordType: record,
+      altLoc,
       resName,
       resSeq,
       chainId,
@@ -126,18 +159,23 @@ export function parsePdb(text, options = {}) {
       x: decimal(line.slice(30, 38)),
       y: decimal(line.slice(38, 46)),
       z: decimal(line.slice(46, 54)),
-      occupancy: decimal(line.slice(54, 60)),
+      occupancy,
       bFactor: decimal(line.slice(60, 66)),
+      selectionScore,
     };
+    if (existingAtom) {
+      Object.assign(existingAtom, atom);
+      continue;
+    }
     atoms.push(atom);
     residue.atoms.push(atom);
     residue.atomByName[atomName] = atom;
   }
 
   residues.forEach((residue) => {
-    const helix = secondaryRanges.find((range) => range.type === 'H' && residueInRange(residue, range));
+    const helix = secondaryRanges.find((range) => range.type !== 'E' && residueInRange(residue, range));
     const sheet = secondaryRanges.find((range) => range.type === 'E' && residueInRange(residue, range));
-    residue.secondary = helix ? 'H' : sheet ? 'E' : 'C';
+    residue.secondary = helix ? helix.type : sheet ? 'E' : 'C';
     residue.ca = residue.atomByName.CA || null;
     residue.n = residue.atomByName.N || null;
     residue.c = residue.atomByName.C || null;
@@ -155,6 +193,45 @@ export function parsePdb(text, options = {}) {
     bounds,
     sequence: residues.map(({ oneLetter }) => oneLetter).join(''),
     secondaryRanges,
+  };
+}
+
+export function isProteinResidueName(resName) {
+  return Boolean(THREE_TO_ONE[resName]);
+}
+
+export function selectResidues(structure, predicate) {
+  const residues = [];
+  const atoms = [];
+
+  structure.residues.filter(predicate).forEach((sourceResidue) => {
+    const residue = {
+      ...sourceResidue,
+      index: residues.length,
+      atoms: [],
+      atomByName: Object.create(null),
+    };
+    sourceResidue.atoms.forEach((sourceAtom) => {
+      const atom = { ...sourceAtom, index: atoms.length, residueIndex: residue.index };
+      atoms.push(atom);
+      residue.atoms.push(atom);
+      residue.atomByName[atom.name] = atom;
+    });
+    residue.ca = residue.atomByName.CA || null;
+    residue.n = residue.atomByName.N || null;
+    residue.c = residue.atomByName.C || null;
+    residue.o = residue.atomByName.O || null;
+    residue.cb = residue.atomByName.CB || null;
+    residues.push(residue);
+  });
+
+  return {
+    ...structure,
+    atoms,
+    residues,
+    chains: [...new Set(residues.map(({ chainId }) => chainId))],
+    bounds: computeBounds(atoms),
+    sequence: residues.map(({ oneLetter }) => oneLetter).join(''),
   };
 }
 

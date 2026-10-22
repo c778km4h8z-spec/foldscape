@@ -25,3 +25,11 @@ test('the captured desktop pet is not part of the Foldscape interface', () => {
   assert.doesNotMatch(html, /pixel-mascot/i);
   assert.doesNotMatch(css, /pixel-mascot/i);
 });
+
+test('the central viewer has no SVG protein fallback or fake structure', () => {
+  const html = readFileSync(resolve(projectRoot, 'index.html'), 'utf8');
+  const css = readFileSync(resolve(projectRoot, 'src/styles.css'), 'utf8');
+  assert.doesNotMatch(html, /protein-placeholder/i);
+  assert.doesNotMatch(css, /protein-placeholder/i);
+  assert.match(html, /id="structureError"/);
+});
