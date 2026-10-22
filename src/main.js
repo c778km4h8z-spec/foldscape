@@ -1,20 +1,31 @@
 import { proteinById, proteins, stageForProgress, stages } from './data/proteins.js';
 import { getState, setState, subscribe } from './state.js';
+import { createAnnotationAnchors } from './structure/annotations.js';
 import { structureElements } from './structure/elements.js';
 import { hasLocalStructure, getLocalStructure } from './structure/local-structures.js';
 import { ProteinRenderer } from './structure/ProteinRenderer.js';
+import { aminoAcidInfo, residueByKey, residueCode, secondaryLabel } from './structure/residue-data.js';
+import { createSequenceView, displayKeyForResidue, isSequenceGap } from './structure/sequence.js';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 
 let playbackTimer = null;
 let proteinRenderer = null;
+let sequenceStructure = null;
+let sequenceView = null;
+let annotationStructure = null;
+let annotationAnchors = {};
+let activeStructure = null;
+let lastRenderedState = null;
 const rendererState = {
   proteinId: null,
   representation: null,
   colourMode: null,
   cameraPreset: null,
   visible: null,
+  selectionKey: null,
+  annotationStructure: null,
 };
 
 function updateRendererStatus({ type, message }) {
@@ -32,7 +43,12 @@ function updateStructureError(message = '') {
 
 function initialiseProteinRenderer() {
   try {
-    proteinRenderer = new ProteinRenderer($('#proteinViewport'), { onStatus: updateRendererStatus });
+    proteinRenderer = new ProteinRenderer($('#proteinViewport'), {
+      onStatus: updateRendererStatus,
+      onResidueHover: handleRendererHover,
+      onResidueSelect: handleRendererSelect,
+      onAnnotationProjection: updateAnnotationProjections,
+    });
   } catch (error) {
     console.error('Foldscape could not initialise WebGL.', error);
     $('#viewerStage').classList.add('webgl-fallback');
@@ -61,6 +77,8 @@ function syncProteinRenderer(state, structure, structureFailure = null) {
     proteinRenderer.setStructure(structure);
     rendererState.proteinId = state.proteinId;
     rendererState.cameraPreset = null;
+    rendererState.selectionKey = null;
+    rendererState.annotationStructure = null;
   }
   if (rendererState.representation !== state.representation) {
     proteinRenderer.setRepresentation(state.representation);
@@ -78,6 +96,19 @@ function syncProteinRenderer(state, structure, structureFailure = null) {
   if (rendererState.visible !== visible) {
     proteinRenderer.setVisible(visible);
     rendererState.visible = visible;
+  }
+  const selectionKey = state.hoveredResidueKey || state.selectedResidueKey || null;
+  if (rendererState.selectionKey !== selectionKey) {
+    proteinRenderer.setSelection(selectionKey);
+    rendererState.selectionKey = selectionKey;
+  }
+  if (rendererState.annotationStructure !== structure) {
+    proteinRenderer.setAnnotationResidueKeys(Object.fromEntries(
+      Object.entries(annotationAnchors)
+        .filter(([, annotation]) => annotation?.residueKey)
+        .map(([slot, annotation]) => [slot, annotation.residueKey]),
+    ));
+    rendererState.annotationStructure = structure;
   }
   viewer.classList.add('webgl-ready');
 }
@@ -99,7 +130,11 @@ function renderProteinList(query = '') {
   `).join('') || '<p class="empty-state">No matching proteins.</p>';
 
   $$('[data-protein]').forEach((button) => button.addEventListener('click', () => {
-    setState({ proteinId: button.dataset.protein, selectedResidue: 10 });
+    setState({
+      proteinId: button.dataset.protein,
+      hoveredResidueKey: null,
+      selectedResidueKey: null,
+    });
   }));
 }
 
@@ -131,26 +166,142 @@ function renderLeftPanel(state, structure) {
   `).join('') || '<p class="empty-state">No resolved structural elements.</p>';
 }
 
-function residueColour(index) {
-  const cycle = index % 17;
-  if (cycle < 4) return '#3e7cf1';
-  if (cycle < 9) return '#34bea7';
-  if (cycle < 12) return '#f06161';
-  if (cycle < 14) return '#f39a36';
-  return '#8b65df';
+function buildSequence(structure) {
+  if (sequenceStructure === structure) return;
+  sequenceStructure = structure;
+  sequenceView = createSequenceView(structure);
+  const strip = $('#sequenceStrip');
+  strip.innerHTML = sequenceView.displayResidues.map((residue, index, residues) => {
+    const info = aminoAcidInfo(residue.oneLetter);
+    const gap = isSequenceGap(residues[index - 1], residue);
+    return `<button
+      class="sequence-residue${gap ? ' sequence-gap' : ''}"
+      style="--residue:${info.colour};--residue-opacity:1;--residue-scale:1"
+      data-residue-key="${residue.key}"
+      title="${info.name} ${residue.resSeq} · Chain ${residue.chainId}"
+      aria-label="${info.name} ${residue.resSeq}, Chain ${residue.chainId}"
+      type="button"
+    ></button>`;
+  }).join('');
+
+  $$('[data-residue-key]', strip).forEach((button) => {
+    button.addEventListener('pointerenter', () => {
+      if (getState().hoveredResidueKey !== button.dataset.residueKey) {
+        setState({ hoveredResidueKey: button.dataset.residueKey });
+      }
+    });
+    button.addEventListener('click', () => {
+      if (getState().selectedResidueKey !== button.dataset.residueKey) {
+        setState({ selectedResidueKey: button.dataset.residueKey });
+      }
+    });
+  });
+  strip.onpointerleave = () => {
+    if (getState().hoveredResidueKey) setState({ hoveredResidueKey: null });
+  };
 }
 
-function renderSequence(protein) {
-  const segments = Math.min(protein.length, 108);
-  $('#sequenceStrip').innerHTML = Array.from({ length: segments }, (_, index) => {
-    const residue = protein.sequence?.[index] ?? '';
-    return `<button class="sequence-residue" style="--residue:${residueColour(index)}" data-residue="${index + 1}" title="Residue ${index + 1}${residue ? ` · ${residue}` : ''}" type="button"></button>`;
-  }).join('');
-  $('#sequenceLength').textContent = `${protein.length} aa`;
-  $('#sequenceEnd').textContent = protein.length;
-  $$('[data-residue]').forEach((button) => button.addEventListener('click', () => {
-    setState({ selectedResidue: Number(button.dataset.residue) });
-  }));
+function renderSequence(structure, state) {
+  buildSequence(structure);
+  const effectiveKey = state.hoveredResidueKey || state.selectedResidueKey;
+  const displayKey = displayKeyForResidue(sequenceView, effectiveKey);
+  const foldedness = Math.max(0, Math.min(1, state.stage / 100));
+
+  $$('[data-residue-key]', $('#sequenceStrip')).forEach((button) => {
+    button.classList.toggle('hovered', Boolean(state.hoveredResidueKey) && button.dataset.residueKey === displayKey);
+    button.classList.toggle('selected', !state.hoveredResidueKey && Boolean(state.selectedResidueKey) && button.dataset.residueKey === displayKey);
+    button.style.setProperty('--residue-opacity', (0.28 + foldedness * 0.72).toFixed(3));
+    button.style.setProperty('--residue-scale', (0.52 + foldedness * 0.48).toFixed(3));
+  });
+
+  const displayResidues = sequenceView?.displayResidues ?? [];
+  const residue = residueByKey(structure, effectiveKey) ?? displayResidues[0] ?? null;
+  $('#sequenceLength').textContent = `${sequenceView?.assemblyResidueCount ?? 0} aa`;
+  $('#sequenceLength').title = sequenceView?.isHomomer
+    ? `${sequenceView.assemblyResidueCount} residues in the assembly; representative Chain ${sequenceView.representativeChain} shown below.`
+    : `${sequenceView?.assemblyResidueCount ?? 0} resolved residues shown below.`;
+  $('#sequenceEnd').textContent = displayResidues.length;
+
+  const preview = $('#residuePreview');
+  if (!residue) {
+    preview.hidden = true;
+    return;
+  }
+  preview.hidden = false;
+  const info = aminoAcidInfo(residue.oneLetter);
+  const bFactor = residue.ca?.bFactor ?? residue.atoms[0]?.bFactor ?? 0;
+  $('.residue-swatch', preview).textContent = residue.oneLetter;
+  $('.residue-swatch', preview).style.background = info.colour;
+  $('strong', preview).textContent = `${info.name} ${residue.resSeq}${residue.insertionCode || ''} · Chain ${residue.chainId}`;
+  $('small', preview).textContent = `${info.chemistry} · ${secondaryLabel(residue.secondary)} · B-factor ${bFactor.toFixed(1)}`;
+}
+
+function renderAnnotations(structure) {
+  if (annotationStructure !== structure) {
+    annotationStructure = structure;
+    annotationAnchors = createAnnotationAnchors(structure);
+    $$('[data-annotation-slot]').forEach((card) => {
+      const annotation = annotationAnchors[card.dataset.annotationSlot];
+      card.hidden = !annotation;
+      if (!annotation) return;
+      $('h3', card).textContent = annotation.title;
+      $('p', card).textContent = annotation.description;
+    });
+  }
+}
+
+function updateAnnotationProjections(projections, viewport) {
+  const svg = $('#annotationLines');
+  const viewer = $('#viewerStage');
+  if (!svg || !viewer || !viewport) return;
+  svg.setAttribute('viewBox', `0 0 ${viewport.width} ${viewport.height}`);
+  const viewerRect = viewer.getBoundingClientRect();
+
+  Object.entries(annotationAnchors).forEach(([slot, annotation]) => {
+    const card = $(`[data-annotation-slot="${slot}"]`);
+    const line = $(`[data-annotation-line="${slot}"]`);
+    const projection = projections[slot];
+    const visible = Boolean(annotation && card && line && projection?.visible);
+    if (line) line.classList.toggle('annotation-line-hidden', !visible);
+    if (!visible) return;
+
+    const cardRect = card.getBoundingClientRect();
+    const cardIsLeft = ['beta', 'loop'].includes(slot);
+    const startX = (cardIsLeft ? cardRect.right : cardRect.left) - viewerRect.left;
+    const startY = cardRect.top - viewerRect.top + cardRect.height / 2;
+    const bendX = startX + (projection.x - startX) * 0.58;
+    $('path', line).setAttribute('d', `M${startX.toFixed(1)} ${startY.toFixed(1)}H${bendX.toFixed(1)}L${projection.x.toFixed(1)} ${projection.y.toFixed(1)}`);
+    $('circle', line).setAttribute('cx', projection.x.toFixed(1));
+    $('circle', line).setAttribute('cy', projection.y.toFixed(1));
+  });
+}
+
+function updateResidueTooltip(hit) {
+  const tooltip = $('#residueTooltip');
+  if (!tooltip) return;
+  if (!hit?.residue) {
+    tooltip.classList.remove('visible');
+    return;
+  }
+  const viewerRect = $('#viewerStage').getBoundingClientRect();
+  const left = Math.min(viewerRect.width - 168, Math.max(8, hit.clientX - viewerRect.left + 14));
+  const top = Math.min(viewerRect.height - 74, Math.max(60, hit.clientY - viewerRect.top + 14));
+  tooltip.style.left = `${left}px`;
+  tooltip.style.top = `${top}px`;
+  $('strong', tooltip).textContent = `${residueCode(hit.residue)} · Chain ${hit.residue.chainId}`;
+  $('span', tooltip).textContent = `${Math.round(getState().stage)}% folded`;
+  tooltip.classList.add('visible');
+}
+
+function handleRendererHover(hit) {
+  updateResidueTooltip(hit);
+  const residueKey = hit?.residueKey ?? null;
+  if (getState().hoveredResidueKey !== residueKey) setState({ hoveredResidueKey: residueKey });
+}
+
+function handleRendererSelect(hit) {
+  const residueKey = hit?.residueKey ?? null;
+  if (getState().selectedResidueKey !== residueKey) setState({ selectedResidueKey: residueKey });
 }
 
 function sparkline(colour, shape) {
@@ -240,9 +391,11 @@ function render(state) {
     structureFailure = error;
     console.error(`Foldscape could not parse ${state.proteinId}.`, error);
   }
+  activeStructure = structure;
   renderProteinList($('#proteinSearch').value);
   renderLeftPanel(state, structure);
-  renderSequence(protein);
+  renderSequence(structure, state);
+  renderAnnotations(structure);
   renderForces(protein, progress);
   renderMetrics(protein, progress);
   renderTimeline(state);
@@ -253,8 +406,27 @@ function render(state) {
   $('#energyValue').textContent = energy;
   $('#energyPill').textContent = `ΔG ≈ ${energy} kcal/mol`;
   $('#nativeContactsText').innerHTML = `${Math.round(progress)}% of native contacts<br/>formed`;
-  $('#residuePreview strong').textContent = `Residue ${state.selectedResidue}`;
   syncProteinRenderer(state, structure, structureFailure);
+}
+
+function handleStateUpdate(state) {
+  const changedKeys = lastRenderedState
+    ? Object.keys(state).filter((key) => state[key] !== lastRenderedState[key])
+    : [];
+  const residueOnly = changedKeys.length > 0
+    && changedKeys.every((key) => ['hoveredResidueKey', 'selectedResidueKey'].includes(key));
+
+  if (residueOnly && activeStructure) {
+    renderSequence(activeStructure, state);
+    const selectionKey = state.hoveredResidueKey || state.selectedResidueKey || null;
+    if (rendererState.selectionKey !== selectionKey) {
+      proteinRenderer?.setSelection(selectionKey);
+      rendererState.selectionKey = selectionKey;
+    }
+  } else {
+    render(state);
+  }
+  lastRenderedState = state;
 }
 
 function stopPlayback() {
@@ -320,7 +492,9 @@ function bindEvents() {
   dialog.addEventListener('click', (event) => { if (event.target === dialog) dialog.close(); });
 }
 
-subscribe(render);
+subscribe(handleStateUpdate);
 initialiseProteinRenderer();
 bindEvents();
-render(getState());
+const initialRenderState = getState();
+render(initialRenderState);
+lastRenderedState = initialRenderState;

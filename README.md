@@ -5,7 +5,7 @@
 
 ## 当前完成度
 
-当前为 **阶段 3 / 第 1 步：十个真实 Native State 与动态 Elements**。
+当前为 **阶段 3 / 第 2 步：真实 Residue 交互、Sequence 与动态注释**。
 
 - 已采用 Vite + 原生 ES Modules，将数据、状态和页面逻辑分离。
 - 已重建浅色三栏布局、顶部模式切换、左右信息卡和底部时间线。
@@ -31,9 +31,17 @@
   材质，并启用抗锯齿、色调映射、投影及接触阴影。
 - WebGL 或 PDB 解析失败时显示明确错误，不再展示可能被误认为真实结构的
   SVG fallback。
+- Cartoon、Trace、Atoms、Sticks 和 Surface 五种表示都支持真实 residue hover。
+  Tooltip 显示 `residue code · Chain`；点击锁定选择，点击画布空白取消。
+- residue 的统一主键为 `chainId:resSeq:insertionCode`，因此多链蛋白不会把相同
+  编号的残基混为一谈。Surface 命中通过最近重原子映射回真实 residue。
+- Sequence 直接来自当前 PDB，显示真实氨基酸名称、化学类别、二级结构和
+  B-factor。多链同聚体显示代表链，但 badge 保留整个装配体总残基数。
+- 四张结构说明卡现在由当前蛋白的真实 residue anchor 生成；连线会随相机旋转、
+  Front / Top / Side 和视口尺寸实时重新投影。不存在的结构类型会自动隐藏。
 
 参考状态和截图位于 `docs/reference/`；本阶段的固定视口验收图位于
-`docs/reference/stage-3-phase-1/`。
+`docs/reference/stage-3-phase-2/`。
 
 ## 运行
 
@@ -72,6 +80,9 @@ npm run build
 - `src/structure/ProteinRenderer.js`：Three.js 场景、五种表示、相机、灯光和阴影。
 - `src/structure/local-structures.js`：本地 PDB 来源和解析缓存。
 - `src/structure/elements.js`：由真实结构记录生成 Elements 统计。
+- `src/structure/residue-data.js`：氨基酸名称、化学类别和二级结构标签。
+- `src/structure/sequence.js`：代表链、多链映射和 Sequence 边界。
+- `src/structure/annotations.js`：真实结构说明卡与 residue anchor 选择。
 - `test/`：数据、状态、PDB 解析、ribbon 几何和 Finder 直开测试。
 - `data/`：本地 PDB 结构数据。
 
@@ -81,6 +92,8 @@ PDB 坐标、残基、B-factor 和 HELIX / SHEET 记录属于真实结构数据�
 Trace 和 Atoms 直接由这些记录生成；Sticks 中的键来自原子距离与共价半径推断；
 Surface 是为了交互速度生成的平滑等值面近似，并不是严格计算的溶剂可及表面。
 
-当前折叠滑块尚未改变 3D 坐标，Sequence 和 Anatomy / Chemistry 也尚未接入
-本阶段已准备的 residue/context 数据。阶段之间的动画、能量路径和部分教学读数，
-在获得独立计算或实验依据前都必须明确标记为教学模型，不能描述成真实的分子动力学轨迹。
+当前折叠滑块尚未改变 3D 坐标，Anatomy / Chemistry 也尚未显示已解析的
+DNA、配体和离子上下文。Sequence 的整体透明度目前只反映请求的教学进度；下一步
+会由确定性折叠模型提供每个 residue 的 foldedness。阶段之间的动画、能量路径和
+部分教学读数，在获得独立计算或实验依据前都必须明确标记为教学模型，不能描述成
+真实的分子动力学轨迹。

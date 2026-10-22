@@ -12,7 +12,8 @@ export const initialState = Object.freeze({
   showBonds: false,
   showAnnotations: true,
   autoRotate: false,
-  selectedResidue: 10,
+  hoveredResidueKey: null,
+  selectedResidueKey: 'A:10:',
   playing: false,
   speed: 1,
 });

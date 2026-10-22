@@ -13,10 +13,13 @@ test('builds a thick indexed ribbon with normals and per-vertex colours', () => 
   const position = geometry.getAttribute('position');
   const normal = geometry.getAttribute('normal');
   const colour = geometry.getAttribute('color');
+  const residueIndex = geometry.getAttribute('residueIndex');
 
   assert.ok(position.count > structure.residues.length * 30);
   assert.equal(normal.count, position.count);
   assert.equal(colour.count, position.count);
+  assert.equal(residueIndex.count, position.count);
+  assert.equal([...residueIndex.array].every((index) => Number.isInteger(index) && index >= 0 && index < structure.residues.length), true);
   assert.ok(geometry.index.count > position.count * 3);
   assert.ok(geometry.boundingSphere.radius > 10);
   assert.equal([...position.array].every(Number.isFinite), true);

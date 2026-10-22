@@ -89,6 +89,10 @@
             <div class="viewer-stage" id="viewerStage">
               <div class="protein-viewport" id="proteinViewport" aria-live="polite"></div>
               <div class="renderer-status" id="rendererStatus"><i></i><span>Loading local structure…</span></div>
+              <div class="residue-tooltip" id="residueTooltip" role="status">
+                <strong>G10 · Chain A</strong>
+                <span>100% folded</span>
+              </div>
               <div class="structure-error" id="structureError" role="alert">
                 <strong>3D structure unavailable</strong>
                 <span>The local PDB structure could not be rendered.</span>
@@ -108,11 +112,16 @@
                 <button id="visibilityButton" type="button" title="Toggle structure"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s4-6 10-6 10 6 10 6-4 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="2.5"/></svg></button>
               </div>
 
-              <article class="annotation-card beta-note"><h3>Beta sheet</h3><p>Extended strands line up side by side and hydrogen-bond to their neighbours.</p></article>
-              <article class="annotation-card loop-note"><h3>Flexible loop</h3><p>Loops look slack, but they are usually where a protein does its moving.</p></article>
-              <article class="annotation-card core-note"><h3>Hydrophobic core</h3><p>Water-hating residues pack away from the solvent and stabilise the fold.</p></article>
-              <article class="annotation-card helix-note"><h3>Alpha helix</h3><p>The backbone spirals, held by a hydrogen bond from each residue to one four along.</p></article>
-              <svg class="annotation-lines" viewBox="0 0 900 620" preserveAspectRatio="none" aria-hidden="true"><path d="M300 370H440l34 20"/><circle cx="474" cy="390" r="4"/><path d="M302 505h98l36-47"/><circle cx="436" cy="458" r="4"/><path d="M610 397h-76l-34 22"/><circle cx="500" cy="419" r="4"/><path d="M612 520h-71l-55-54"/><circle cx="486" cy="466" r="4"/></svg>
+              <article class="annotation-card beta-note" data-annotation-slot="beta"><h3>Beta sheet</h3><p></p></article>
+              <article class="annotation-card loop-note" data-annotation-slot="loop"><h3>Flexible loop</h3><p></p></article>
+              <article class="annotation-card core-note" data-annotation-slot="core"><h3>Hydrophobic core</h3><p></p></article>
+              <article class="annotation-card helix-note" data-annotation-slot="helix"><h3>Alpha helix</h3><p></p></article>
+              <svg class="annotation-lines" id="annotationLines" viewBox="0 0 900 620" preserveAspectRatio="none" aria-hidden="true">
+                <g data-annotation-line="beta"><path/><circle r="4"/></g>
+                <g data-annotation-line="loop"><path/><circle r="4"/></g>
+                <g data-annotation-line="core"><path/><circle r="4"/></g>
+                <g data-annotation-line="helix"><path/><circle r="4"/></g>
+              </svg>
 
               <div class="axis-widget" aria-label="3D orientation"><span class="axis y">Y</span><span class="axis x">X</span><span class="axis z">Z</span><i></i><b></b><em></em></div>
               <div class="camera-presets" aria-label="Camera preset"><button class="active" data-camera="front" type="button">Front</button><button data-camera="top" type="button">Top</button><button data-camera="side" type="button">Side</button></div>
@@ -150,7 +159,7 @@
             <div class="section-title-row"><h2>Sequence</h2><span class="soft-pill" id="sequenceLength">76 aa</span></div>
             <div class="sequence-strip" id="sequenceStrip" aria-label="Primary sequence"></div>
             <div class="sequence-scale"><span>1</span><span id="sequenceEnd">76</span></div>
-            <div class="residue-preview" id="residuePreview"><span class="residue-swatch"></span><div><strong>Glycine 10</strong><small>Polar · β-Sheet · B-factor 28.5</small></div></div>
+            <div class="residue-preview" id="residuePreview"><span class="residue-swatch">G</span><div><strong>Glycine 10 · Chain A</strong><small>Flexible · β-Sheet · B-factor 28.5</small></div></div>
           </section>
 
         </aside>

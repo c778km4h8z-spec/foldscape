@@ -129,6 +129,7 @@ export function buildBackboneGeometry(residues, options = {}) {
   const frames = transportedFrames(curve, samples, residues);
   const positions = [];
   const colours = [];
+  const residueIndices = [];
   const indices = [];
   const colour = new THREE.Color();
 
@@ -145,6 +146,7 @@ export function buildBackboneGeometry(residues, options = {}) {
       const offset = ringPoint(angle, dimensions, frames.normals[sample], frames.binormals[sample]);
       positions.push(centre.x + offset.x, centre.y + offset.y, centre.z + offset.z);
       colours.push(colour.r, colour.g, colour.b);
+      residueIndices.push(residue.index);
     }
   }
 
@@ -162,6 +164,7 @@ export function buildBackboneGeometry(residues, options = {}) {
   positions.push(points[0].x, points[0].y, points[0].z);
   colour.set(residueColour(residues[0], colourMode, context));
   colours.push(colour.r, colour.g, colour.b);
+  residueIndices.push(residues[0].index);
   appendCap(indices, 0, firstCentre, radialSegments, true);
 
   const lastCentre = positions.length / 3;
@@ -169,11 +172,13 @@ export function buildBackboneGeometry(residues, options = {}) {
   positions.push(lastPoint.x, lastPoint.y, lastPoint.z);
   colour.set(residueColour(residues.at(-1), colourMode, context));
   colours.push(colour.r, colour.g, colour.b);
+  residueIndices.push(residues.at(-1).index);
   appendCap(indices, samples * radialSegments, lastCentre, radialSegments);
 
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colours, 3));
+  geometry.setAttribute('residueIndex', new THREE.Float32BufferAttribute(residueIndices, 1));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
   geometry.computeBoundingSphere();

@@ -6,6 +6,30 @@ import { backboneChains, inferCovalentBonds } from './pdb.js';
 import { buildBackboneGeometry } from './ribbon-geometry.js';
 
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
+const POINTER_INTERVAL_MS = 1000 / 30;
+
+function mostFrequent(values) {
+  const counts = new Map();
+  values.forEach((value) => counts.set(value, (counts.get(value) ?? 0) + 1));
+  return [...counts.entries()].sort((first, second) => second[1] - first[1])[0]?.[0] ?? null;
+}
+
+export function nearestResidueToPoint(structure, point) {
+  let closestAtom = null;
+  let closestDistanceSquared = Infinity;
+  structure?.atoms?.forEach((atom) => {
+    if (atom.element === 'H') return;
+    const dx = atom.x - point.x;
+    const dy = atom.y - point.y;
+    const dz = atom.z - point.z;
+    const distanceSquared = dx * dx + dy * dy + dz * dz;
+    if (distanceSquared < closestDistanceSquared) {
+      closestDistanceSquared = distanceSquared;
+      closestAtom = atom;
+    }
+  });
+  return closestAtom ? structure.residues[closestAtom.residueIndex] ?? null : null;
+}
 
 function disposeObject(object) {
   object.traverse((child) => {
@@ -54,11 +78,21 @@ export class ProteinRenderer {
   constructor(container, options = {}) {
     this.container = container;
     this.onStatus = options.onStatus || (() => {});
+    this.onResidueHover = options.onResidueHover || (() => {});
+    this.onResidueSelect = options.onResidueSelect || (() => {});
+    this.onAnnotationProjection = options.onAnnotationProjection || (() => {});
     this.currentStructure = null;
     this.currentRepresentation = 'cartoon';
     this.currentColourMode = 'secondary';
     this.currentCameraPreset = 'front';
     this.representationCache = new Map();
+    this.annotationResidueKeys = {};
+    this.selectedResidueKey = null;
+    this.structureVisible = true;
+    this.activeRepresentation = null;
+    this.lastPointerAt = 0;
+    this.lastProjectionAt = 0;
+    this.pointerDownPosition = null;
     this.running = true;
 
     this.scene = new THREE.Scene();
@@ -90,11 +124,44 @@ export class ProteinRenderer {
 
     this.proteinRoot = new THREE.Group();
     this.scene.add(this.proteinRoot);
+    this.selectionMarker = new THREE.Mesh(
+      new THREE.SphereGeometry(1, 24, 16),
+      new THREE.MeshPhysicalMaterial({
+        color: 0xfff3ab,
+        emissive: 0xffa534,
+        emissiveIntensity: 0.65,
+        transparent: true,
+        opacity: 0.82,
+        roughness: 0.2,
+        clearcoat: 0.6,
+        depthWrite: false,
+      }),
+    );
+    this.selectionMarker.scale.setScalar(1.35);
+    this.selectionMarker.renderOrder = 20;
+    this.selectionMarker.visible = false;
+    this.scene.add(this.selectionMarker);
+    this.raycaster = new THREE.Raycaster();
+    this.pointer = new THREE.Vector2();
     this.ground = null;
     this.addLights();
 
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(container);
+    this.boundPointerMove = (event) => this.handlePointerMove(event);
+    this.boundPointerLeave = () => this.onResidueHover(null);
+    this.boundPointerDown = (event) => {
+      if (event.button !== 0) {
+        this.pointerDownPosition = null;
+        return;
+      }
+      this.pointerDownPosition = { x: event.clientX, y: event.clientY };
+    };
+    this.boundPointerUp = (event) => this.handlePointerUp(event);
+    this.renderer.domElement.addEventListener('pointermove', this.boundPointerMove);
+    this.renderer.domElement.addEventListener('pointerleave', this.boundPointerLeave);
+    this.renderer.domElement.addEventListener('pointerdown', this.boundPointerDown);
+    this.renderer.domElement.addEventListener('pointerup', this.boundPointerUp);
     this.resize();
     this.animate();
   }
@@ -138,6 +205,8 @@ export class ProteinRenderer {
     this.representationCache.forEach(disposeObject);
     this.representationCache.clear();
     this.proteinRoot.clear();
+    this.activeRepresentation = null;
+    this.selectionMarker.visible = false;
     if (this.ground) {
       this.scene.remove(this.ground);
       disposeObject(this.ground);
@@ -149,6 +218,7 @@ export class ProteinRenderer {
     if (structure === this.currentStructure) return;
     this.clearStructure();
     this.currentStructure = structure;
+    this.annotationResidueKeys = {};
     if (!structure) return;
 
     const { center, min, radius } = structure.bounds;
@@ -181,6 +251,7 @@ export class ProteinRenderer {
         context,
       });
       const mesh = new THREE.Mesh(geometry, material);
+      mesh.userData.residueMappedGeometry = true;
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       group.add(mesh);
@@ -200,6 +271,7 @@ export class ProteinRenderer {
     });
     const mesh = new THREE.InstancedMesh(sphere, material, atoms.length);
     placeInstances(mesh, atoms, radiusScale, (atom) => new THREE.Color(atomColour(atom, this.currentStructure, this.currentColourMode)));
+    mesh.userData.instanceResidueKeys = atoms.map((atom) => this.currentStructure.residues[atom.residueIndex]?.key ?? null);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     group.add(mesh);
@@ -225,6 +297,7 @@ export class ProteinRenderer {
       mesh.setMatrixAt(index, matrix);
     });
     mesh.instanceMatrix.needsUpdate = true;
+    mesh.userData.instanceAtomPairs = bonds;
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     group.add(mesh);
@@ -256,11 +329,134 @@ export class ProteinRenderer {
       surface.addBall(x, y, z, 0.2, 12, new THREE.Color(atomColour(atom, this.currentStructure, this.currentColourMode)));
     }
     surface.update();
+    surface.userData.surfaceResidueLookup = true;
     surface.scale.setScalar(span / 2);
     surface.position.set(center.x, center.y, center.z);
     surface.castShadow = true;
     surface.receiveShadow = true;
     return surface;
+  }
+
+  residueForIntersection(intersection) {
+    if (!this.currentStructure) return null;
+    const { object } = intersection;
+
+    if (object.userData.instanceResidueKeys && Number.isInteger(intersection.instanceId)) {
+      const residueKey = object.userData.instanceResidueKeys[intersection.instanceId];
+      return this.currentStructure.residues.find((residue) => residue.key === residueKey) ?? null;
+    }
+
+    if (object.userData.instanceAtomPairs && Number.isInteger(intersection.instanceId)) {
+      const pair = object.userData.instanceAtomPairs[intersection.instanceId];
+      const atoms = pair?.map((index) => this.currentStructure.atoms[index]).filter(Boolean) ?? [];
+      const point = this.proteinRoot.worldToLocal(intersection.point.clone());
+      const atom = atoms.sort((first, second) => (
+        Math.hypot(first.x - point.x, first.y - point.y, first.z - point.z)
+        - Math.hypot(second.x - point.x, second.y - point.y, second.z - point.z)
+      ))[0];
+      return atom ? this.currentStructure.residues[atom.residueIndex] : null;
+    }
+
+    const residueIndexAttribute = object.geometry?.getAttribute?.('residueIndex');
+    if (residueIndexAttribute && intersection.face) {
+      const residueIndex = mostFrequent([
+        residueIndexAttribute.getX(intersection.face.a),
+        residueIndexAttribute.getX(intersection.face.b),
+        residueIndexAttribute.getX(intersection.face.c),
+      ].map(Math.round));
+      return this.currentStructure.residues[residueIndex] ?? null;
+    }
+
+    if (object.userData.surfaceResidueLookup) {
+      const point = this.proteinRoot.worldToLocal(intersection.point.clone());
+      return nearestResidueToPoint(this.currentStructure, point);
+    }
+
+    return null;
+  }
+
+  pickResidue(event) {
+    if (!this.currentStructure || !this.structureVisible) return null;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.pointer.set(
+      ((event.clientX - rect.left) / rect.width) * 2 - 1,
+      -((event.clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    if (!this.activeRepresentation) return null;
+    const intersections = this.raycaster.intersectObject(this.activeRepresentation, true);
+    for (const intersection of intersections) {
+      const residue = this.residueForIntersection(intersection);
+      if (residue) {
+        return {
+          residue,
+          residueKey: residue.key,
+          clientX: event.clientX,
+          clientY: event.clientY,
+        };
+      }
+    }
+    return null;
+  }
+
+  handlePointerMove(event) {
+    const now = performance.now();
+    if (now - this.lastPointerAt < POINTER_INTERVAL_MS) return;
+    this.lastPointerAt = now;
+    this.onResidueHover(this.pickResidue(event));
+  }
+
+  handlePointerUp(event) {
+    if (event.button !== 0) return;
+    const start = this.pointerDownPosition;
+    this.pointerDownPosition = null;
+    if (!start || Math.hypot(event.clientX - start.x, event.clientY - start.y) > 5) return;
+    this.onResidueSelect(this.pickResidue(event));
+  }
+
+  setSelection(residueKey) {
+    this.selectedResidueKey = residueKey ?? null;
+    const residue = this.currentStructure?.residues.find((entry) => entry.key === residueKey);
+    if (!residue?.ca || !this.structureVisible) {
+      this.selectionMarker.visible = false;
+      return;
+    }
+    const { center } = this.currentStructure.bounds;
+    this.selectionMarker.position.set(
+      residue.ca.x - center.x,
+      residue.ca.y - center.y,
+      residue.ca.z - center.z,
+    );
+    this.selectionMarker.visible = true;
+  }
+
+  setAnnotationResidueKeys(residueKeys = {}) {
+    this.annotationResidueKeys = { ...residueKeys };
+  }
+
+  projectAnnotations(timestamp) {
+    if (timestamp - this.lastProjectionAt < POINTER_INTERVAL_MS) return;
+    this.lastProjectionAt = timestamp;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.scene.updateMatrixWorld(true);
+    const projections = {};
+
+    Object.entries(this.annotationResidueKeys).forEach(([slot, residueKey]) => {
+      const residue = this.currentStructure?.residues.find((entry) => entry.key === residueKey);
+      if (!residue?.ca || !this.structureVisible) {
+        projections[slot] = { visible: false };
+        return;
+      }
+      const point = new THREE.Vector3(residue.ca.x, residue.ca.y, residue.ca.z)
+        .applyMatrix4(this.proteinRoot.matrixWorld)
+        .project(this.camera);
+      projections[slot] = {
+        x: (point.x + 1) * 0.5 * rect.width,
+        y: (1 - point.y) * 0.5 * rect.height,
+        visible: point.z >= -1 && point.z <= 1 && Math.abs(point.x) <= 1.1 && Math.abs(point.y) <= 1.1,
+      };
+    });
+    this.onAnnotationProjection(projections, { width: rect.width, height: rect.height });
   }
 
   buildRepresentation() {
@@ -283,6 +479,7 @@ export class ProteinRenderer {
       this.proteinRoot.add(object);
     }
     object.visible = true;
+    this.activeRepresentation = object;
     this.onStatus({ type: 'ready', message: 'Local PDB · WebGL' });
   }
 
@@ -299,8 +496,10 @@ export class ProteinRenderer {
   }
 
   setVisible(visible) {
+    this.structureVisible = visible;
     this.proteinRoot.visible = visible;
     if (this.ground) this.ground.visible = visible;
+    this.setSelection(this.selectedResidueKey);
   }
 
   fitCamera(preset = 'front', resetZoom = true) {
@@ -344,11 +543,12 @@ export class ProteinRenderer {
     link.click();
   }
 
-  animate() {
+  animate(timestamp = 0) {
     if (!this.running) return;
-    this.animationFrame = requestAnimationFrame(() => this.animate());
+    this.animationFrame = requestAnimationFrame((nextTimestamp) => this.animate(nextTimestamp));
     this.controls.update();
     this.renderer.render(this.scene, this.camera);
+    this.projectAnnotations(timestamp);
   }
 
   dispose() {
@@ -356,7 +556,13 @@ export class ProteinRenderer {
     cancelAnimationFrame(this.animationFrame);
     this.resizeObserver.disconnect();
     this.controls.dispose();
+    this.renderer.domElement.removeEventListener('pointermove', this.boundPointerMove);
+    this.renderer.domElement.removeEventListener('pointerleave', this.boundPointerLeave);
+    this.renderer.domElement.removeEventListener('pointerdown', this.boundPointerDown);
+    this.renderer.domElement.removeEventListener('pointerup', this.boundPointerUp);
     this.clearStructure();
+    this.selectionMarker.geometry.dispose();
+    this.selectionMarker.material.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }
