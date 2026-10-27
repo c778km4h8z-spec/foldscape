@@ -74,6 +74,7 @@
               <h2 id="leftPanelTitle">Folding stages</h2>
               <button class="tiny-help" type="button" aria-label="About folding stages">?</button>
             </div>
+            <p class="illustration-note">示意动画，并非真实折叠过程 · Illustrative only — not the real folding pathway</p>
             <div class="stage-list" id="stageList"></div>
           </section>
 
@@ -86,12 +87,13 @@
               <label class="colour-control"><span>Colour by</span><select id="colourMode"><option value="secondary">Secondary structure</option><option value="chemistry">Residue chemistry</option><option value="chain">Chain</option><option value="bfactor">B-factor</option></select></label>
             </div>
 
+            <p class="illustration-note viewer-illustration-note">示意动画，并非真实折叠过程 · Illustrative only — not the real folding pathway</p>
             <div class="viewer-stage" id="viewerStage">
               <div class="protein-viewport" id="proteinViewport" aria-live="polite"></div>
               <div class="renderer-status" id="rendererStatus"><i></i><span>Loading local structure…</span></div>
               <div class="residue-tooltip" id="residueTooltip" role="status">
                 <strong>G10 · Chain A</strong>
-                <span>100% folded</span>
+                <span>100% folded (illustrative / 示意)</span>
               </div>
               <div class="structure-error" id="structureError" role="alert">
                 <strong>3D structure unavailable</strong>
@@ -139,6 +141,7 @@
 
           <section class="card funnel-card">
             <div class="card-heading"><h2>Folding funnel</h2><button class="tiny-help" type="button" aria-label="About folding funnel">?</button></div>
+            <p class="illustration-note">示意动画，并非真实折叠过程 · Illustrative only — not the real folding pathway</p>
             <div class="funnel-readout"><strong id="energyValue">-6.6</strong><span>kcal/mol</span><small id="nativeContactsText">100% of native contacts<br/>formed</small><b id="energyPill">ΔG ≈ -6.6 kcal/mol</b></div>
             <svg class="funnel-chart" viewBox="0 0 300 110" preserveAspectRatio="none" role="img" aria-label="Folding energy chart">
               <path class="chart-band" d="M12 18h118c58 0 104 45 158 83H12z"/>
@@ -157,6 +160,7 @@
 
           <section class="card sequence-card">
             <div class="section-title-row"><h2>Sequence</h2><span class="soft-pill" id="sequenceLength">76 aa</span></div>
+            <p class="illustration-note">局部折叠程度仅为示意，非真实折叠路径 · Local foldedness is illustrative, not the real folding pathway</p>
             <div class="sequence-strip" id="sequenceStrip" aria-label="Primary sequence"></div>
             <div class="sequence-scale"><span>1</span><span id="sequenceEnd">76</span></div>
             <div class="residue-preview" id="residuePreview"><span class="residue-swatch">G</span><div><strong>Glycine 10 · Chain A</strong><small>Flexible · β-Sheet · B-factor 28.5</small></div></div>
@@ -180,6 +184,7 @@
           </section>
 
           <section class="card timeline-card">
+            <p class="illustration-note">示意动画，并非真实折叠过程 · Illustrative only — not the real folding pathway</p>
             <div class="timeline-summary"><strong id="timelineStage">Native State</strong><span id="timelineDescription">Every atom sits where the experiment found it. The protein can now do its job.</span><b id="timelinePercent">100%</b></div>
             <div class="timeline-controls">
               <button id="jumpStart" type="button" aria-label="Back to start">|◀</button>

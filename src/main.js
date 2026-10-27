@@ -291,7 +291,7 @@ function updateResidueTooltip(hit) {
   tooltip.style.left = `${left}px`;
   tooltip.style.top = `${top}px`;
   $('strong', tooltip).textContent = `${residueCode(hit.residue)} · Chain ${hit.residue.chainId}`;
-  $('span', tooltip).textContent = `${Math.round(getState().stage)}% folded`;
+  $('span', tooltip).textContent = `${Math.round(getState().stage)}% folded (illustrative / 示意)`;
   tooltip.classList.add('visible');
 }
 

@@ -141,6 +141,25 @@ svg { display: block; }
   box-shadow: var(--shadow);
 }
 
+.illustration-note {
+  margin: 6px 0;
+  color: var(--ink);
+  font-size: 11px;
+  line-height: 1.45;
+}
+.viewer-illustration-note {
+  position: absolute;
+  z-index: 15;
+  top: 66px;
+  left: 14px;
+  right: 14px;
+  margin: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+}
+
 h1, h2, h3, p { margin: 0; }
 h1, h2 { font-size: 14px; line-height: 1.2; letter-spacing: -.018em; }
 button { border: 0; background: none; }
@@ -572,7 +591,7 @@ button { border: 0; background: none; }
 .about-protein-mode .funnel-card::after {
   content: 'A compact regulatory protein that labels other proteins for recycling. This text panel will receive the full reference content in the interaction phase.';
   position: absolute;
-  inset: 54px 16px 16px;
+  inset: 92px 16px 16px;
   padding: 15px;
   border-radius: 14px;
   color: var(--muted);
@@ -581,7 +600,7 @@ button { border: 0; background: none; }
   line-height: 1.6;
 }
 .about-protein-mode .funnel-card { position: relative; }
-.about-protein-mode .funnel-card > :not(.card-heading) { visibility: hidden; }
+.about-protein-mode .funnel-card > :not(.card-heading):not(.illustration-note) { visibility: hidden; }
 
 @media (min-width: 1700px) {
   .dashboard { gap: 14px; }
@@ -598,7 +617,7 @@ button { border: 0; background: none; }
   .timeline-card, .metrics-grid { height: 132px; }
 }
 
-@media (max-width: 1250px) {
+@media (max-width: 1350px) {
   .dashboard-top { grid-template-columns: 244px minmax(610px, 1fr) 288px; gap: 8px; }
   .dashboard-bottom { grid-template-columns: 244px minmax(500px, 1.06fr) minmax(455px, 1fr); gap: 8px; }
   .app-shell { padding-inline: 7px; }
@@ -628,3 +647,6 @@ button { border: 0; background: none; }
   .core-note { top: 239px; transform-origin: right top; }
   .helix-note { bottom: 85px; transform-origin: right bottom; }
 }
+
+/* Keep schematic labels in normal flow without clipping them or the controls. */
+.stages-card, .funnel-card, .sequence-card, .timeline-card { height: auto; }
