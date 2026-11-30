@@ -1,4 +1,5 @@
 import { aminoAcidInfo } from '../structure/residue-data.js';
+import { foldPathwayFor } from './fold-pathway.js';
 
 const EARLY_SECONDARY = new Set(['H', 'E', 'G', 'I']);
 
@@ -34,13 +35,23 @@ function segmentKeys(residues) {
 }
 
 /**
- * A deterministic teaching estimate used until the coordinate folding model is
- * available. It deliberately activates local structural regions at different
- * times instead of pretending that the whole sequence folds uniformly.
+ * Per-residue foldedness 0–1 for the sequence strip. With coordinates it comes
+ * from the same folding pathway that moves the 3D model, so the strip and the
+ * structure always agree. Sequence-only proteins (no 3D model) fall back to a
+ * deterministic order: secondary-structure regions, then hydrophobic residues,
+ * then the rest.
  */
 export function estimateResidueFoldedness(structure, progress) {
   const residues = structure?.residues ?? [];
   const fraction = clamp01(progress / 100);
+  const pathway = residues.some((residue) => residue.ca) ? foldPathwayFor(structure) : null;
+  if (pathway?.count) {
+    const values = pathway.foldednessAt(fraction);
+    const foldedness = new Map(residues.map((residue) => [residue.key, fraction >= 1 ? 1 : fraction <= 0 ? 0 : fraction]));
+    pathway.residues.forEach((residue, index) => foldedness.set(residue.key, values[index]));
+    return foldedness;
+  }
+
   const keys = segmentKeys(residues);
   const foldedness = new Map();
 
@@ -54,8 +65,6 @@ export function estimateResidueFoldedness(structure, progress) {
     else if (isHydrophobic) threshold = 0.27 + phase * 0.30;
     else threshold = 0.48 + phase * 0.34;
 
-    // A small residue-level offset softens segment boundaries without turning
-    // the strip into random speckle.
     const localOffset = (stableFraction(residue.key) - 0.5) * 0.055;
     const value = fraction >= 1
       ? 1

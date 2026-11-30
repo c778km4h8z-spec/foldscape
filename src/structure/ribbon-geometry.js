@@ -74,32 +74,41 @@ function sheetRunProgress(residues, index) {
   return { start, end, progress: (index - start) / Math.max(1, end - start) };
 }
 
-function dimensionsFor(residues, floatingIndex, kind) {
-  if (kind === 'trace') return { width: 0.27, depth: 0.27, shape: 'round' };
+const COIL_DIMENSIONS = Object.freeze({ width: 0.38, depth: 0.38, exponent: 1 });
+
+function dimensionsFor(residues, floatingIndex, kind, formation) {
+  if (kind === 'trace') return { width: 0.27, depth: 0.27, exponent: 1 };
   const index = Math.min(residues.length - 1, Math.max(0, Math.round(floatingIndex)));
   const secondary = residues[index].secondary;
-  if (secondary === 'H') return { width: 1.12, depth: 0.46, shape: 'ribbon' };
-  if (secondary === 'G') return { width: 0.92, depth: 0.41, shape: 'ribbon' };
-  if (secondary === 'I') return { width: 1.18, depth: 0.48, shape: 'ribbon' };
-  if (secondary === 'E') {
+  let dimensions;
+  if (secondary === 'H') dimensions = { width: 1.12, depth: 0.46, exponent: 0.38 };
+  else if (secondary === 'G') dimensions = { width: 0.92, depth: 0.41, exponent: 0.38 };
+  else if (secondary === 'I') dimensions = { width: 1.18, depth: 0.48, exponent: 0.38 };
+  else if (secondary === 'E') {
     const run = sheetRunProgress(residues, index);
     let width = 1.28;
     if (run && run.progress > 0.68) width = THREE.MathUtils.lerp(1.75, 0.18, (run.progress - 0.68) / 0.32);
-    return { width, depth: 0.19, shape: 'ribbon' };
-  }
-  return { width: 0.38, depth: 0.38, shape: 'round' };
+    dimensions = { width, depth: 0.19, exponent: 0.38 };
+  } else return COIL_DIMENSIONS;
+
+  // While a helix or strand is still forming it starts as a thin coil tube
+  // and widens into its ribbon.
+  const formed = formation ? formation[residues[index].index] ?? 1 : 1;
+  if (formed >= 1) return dimensions;
+  const t = Math.max(0, formed);
+  return {
+    width: THREE.MathUtils.lerp(COIL_DIMENSIONS.width, dimensions.width, t),
+    depth: THREE.MathUtils.lerp(COIL_DIMENSIONS.depth, dimensions.depth, t),
+    exponent: THREE.MathUtils.lerp(1, dimensions.exponent, t),
+  };
 }
 
 function ringPoint(angle, dimensions, normal, binormal) {
-  if (dimensions.shape === 'round') {
-    return normal.clone().multiplyScalar(Math.cos(angle) * dimensions.width)
-      .addScaledVector(binormal, Math.sin(angle) * dimensions.depth);
-  }
-
-  // A superellipse creates broad flat faces with softly rounded ribbon edges.
+  // A superellipse: exponent 1 is a round tube, lower exponents give broad
+  // flat ribbon faces with softly rounded edges.
   const cosine = Math.cos(angle);
   const sine = Math.sin(angle);
-  const exponent = 0.38;
+  const exponent = dimensions.exponent;
   const x = Math.sign(cosine) * Math.abs(cosine) ** exponent * dimensions.width;
   const y = Math.sign(sine) * Math.abs(sine) ** exponent * dimensions.depth;
   return normal.clone().multiplyScalar(x).addScaledVector(binormal, y);
@@ -138,7 +147,7 @@ export function buildBackboneGeometry(residues, options = {}) {
     const centre = curve.getPointAt(t);
     const floatingIndex = t * (residues.length - 1);
     const residue = residues[Math.min(residues.length - 1, Math.round(floatingIndex))];
-    const dimensions = dimensionsFor(residues, floatingIndex, kind);
+    const dimensions = dimensionsFor(residues, floatingIndex, kind, options.formation);
     colour.set(residueColour(residue, colourMode, context));
 
     for (let side = 0; side < radialSegments; side += 1) {
@@ -174,6 +183,20 @@ export function buildBackboneGeometry(residues, options = {}) {
   colours.push(colour.r, colour.g, colour.b);
   residueIndices.push(residues.at(-1).index);
   appendCap(indices, samples * radialSegments, lastCentre, radialSegments);
+
+  // Re-use an existing geometry (same residue list) so a folding animation
+  // only uploads new vertex data instead of allocating buffers every frame.
+  const existing = options.geometry;
+  if (existing && existing.getAttribute('position')?.array.length === positions.length) {
+    existing.getAttribute('position').array.set(positions);
+    existing.getAttribute('position').needsUpdate = true;
+    existing.getAttribute('color').array.set(colours);
+    existing.getAttribute('color').needsUpdate = true;
+    existing.computeVertexNormals();
+    existing.computeBoundingSphere();
+    existing.computeBoundingBox();
+    return existing;
+  }
 
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));

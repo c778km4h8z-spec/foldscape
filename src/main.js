@@ -4,6 +4,7 @@ import { chainSequences, matchBuiltInProtein } from './dna/match-builtin.js';
 import { translateDna } from './dna/translate.js';
 import { getState, setState, subscribe } from './state.js';
 import { estimateResidueFoldedness, foldednessForDisplayResidue } from './folding/residue-foldedness.js';
+import { foldPathwayFor } from './folding/fold-pathway.js';
 import { createAnnotationAnchors } from './structure/annotations.js';
 import { structureElements } from './structure/elements.js';
 import {
@@ -17,7 +18,15 @@ import { createSequenceView, displayKeyForResidue, isSequenceGap } from './struc
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 
-let playbackTimer = null;
+let playbackFrame = null;
+let lastPlaybackTime = null;
+// Percent of the folding timeline per second at 1× speed (8 s end to end).
+const PLAYBACK_RATE = 12.5;
+const METRIC_INTERVAL_MS = 90;
+let lastMetricsAt = 0;
+let activeProtein = null;
+let activeCoordinateStructure = null;
+let metricsProteinId = null;
 let proteinRenderer = null;
 let sequenceStructure = null;
 let sequenceView = null;
@@ -82,6 +91,7 @@ function initialiseProteinRenderer() {
 function syncProteinRenderer(state, structure, structureFailure = null) {
   const viewer = $('#viewerStage');
   if (!proteinRenderer) return;
+  proteinRenderer.setFoldProgress(Math.max(0, Math.min(100, state.stage)) / 100);
 
   if (!structure) {
     if (rendererState.structure !== null) proteinRenderer.setStructure(null);
@@ -234,19 +244,27 @@ function buildSequence(structure) {
   };
 }
 
+function renderSequenceFoldedness(structure, state) {
+  const foldedness = estimateResidueFoldedness(structure, state.stage);
+  $$('[data-residue-key]', $('#sequenceStrip')).forEach((button) => {
+    const residueFoldedness = foldednessForDisplayResidue(sequenceView, foldedness, button.dataset.residueKey);
+    const percent = Math.round(residueFoldedness * 1000) / 10;
+    if (button.dataset.folded === String(percent)) return;
+    button.style.setProperty('--folded-percent', `${percent}%`);
+    button.dataset.folded = String(percent);
+  });
+}
+
 function renderSequence(structure, state) {
   buildSequence(structure);
   const effectiveKey = state.hoveredResidueKey || state.selectedResidueKey;
   const displayKey = displayKeyForResidue(sequenceView, effectiveKey);
-  const foldedness = estimateResidueFoldedness(structure, state.stage);
 
   $$('[data-residue-key]', $('#sequenceStrip')).forEach((button) => {
     button.classList.toggle('hovered', Boolean(state.hoveredResidueKey) && button.dataset.residueKey === displayKey);
     button.classList.toggle('selected', !state.hoveredResidueKey && Boolean(state.selectedResidueKey) && button.dataset.residueKey === displayKey);
-    const residueFoldedness = foldednessForDisplayResidue(sequenceView, foldedness, button.dataset.residueKey);
-    button.style.setProperty('--folded-percent', `${(residueFoldedness * 100).toFixed(1)}%`);
-    button.dataset.folded = Math.round(residueFoldedness * 100);
   });
+  renderSequenceFoldedness(structure, state);
 
   const displayResidues = sequenceView?.displayResidues ?? [];
   const residue = residueByKey(structure, effectiveKey) ?? displayResidues[0] ?? null;
@@ -345,38 +363,91 @@ function sparkline(colour, shape) {
   return `<svg viewBox="0 0 130 30" preserveAspectRatio="none" aria-hidden="true"><path d="${shape}" fill="none" stroke="${colour}" stroke-width="1.5"/><path d="${shape}V30H0Z" fill="${colour}" opacity=".08"/></svg>`;
 }
 
-function renderMetrics(protein, progress) {
-  const fraction = progress / 100;
-  const rmsd = ((1 - fraction) * 16.4).toFixed(2);
-  const radius = (protein.radius * (1 + (1 - fraction) * 0.52)).toFixed(1);
-  const surface = Math.round(protein.surface * (1 + (1 - fraction) * 0.35)).toLocaleString('en-US');
-  const bonds = Math.round(protein.hBonds * (0.15 + fraction * 0.85));
-  const metrics = [
-    ['RMSD', rmsd, 'Å', '#3e7cf1', 'M0 4C30 5 54 11 77 17s35 9 53 9'],
-    ['Radius', radius, 'Å', '#34bea7', 'M0 3C28 5 55 11 79 17s33 8 51 9'],
-    ['Surface', surface, 'Å²', '#8b65df', 'M0 5C25 8 45 14 65 19s42 8 65 5'],
-    ['H-bonds', bonds, '', '#f39a36', 'M0 26C28 25 50 22 73 18s36-9 57-15'],
-  ];
-  $('#metricsGrid').innerHTML = metrics.map(([name, value, unit, colour, shape]) => `
-    <article class="metric-card card">
-      <span>${name}<button type="button" aria-label="About ${name}">?</button></span>
-      <strong>${value}<small>${unit}</small></strong>
-      ${sparkline(colour, shape)}
-    </article>
-  `).join('');
+/**
+ * Folding numbers measured on the animated model itself (Cα RMSD to the PDB
+ * structure, radius of gyration, fraction of native contacts Q, and how much
+ * secondary structure has formed). Proteins without coordinates fall back to
+ * a simple linear estimate.
+ */
+function foldingMetrics(protein, structure, progress) {
+  const pathway = structure?.residues?.some((residue) => residue.ca) ? foldPathwayFor(structure) : null;
+  if (!pathway?.count) {
+    const fraction = progress / 100;
+    return {
+      rmsd: (1 - fraction) * 16.4,
+      radius: protein.radius * (1 + (1 - fraction) * 0.52),
+      surface: protein.surface * (1 + (1 - fraction) * 0.35),
+      contacts: fraction,
+      secondary: fraction,
+    };
+  }
+  const metrics = pathway.metricsAt(progress / 100);
+  const expansion = metrics.radiusOfGyration / Math.max(1e-6, metrics.nativeRadiusOfGyration);
+  return {
+    rmsd: metrics.rmsd,
+    radius: protein.radius * expansion,
+    surface: protein.surface * Math.min(2.5, expansion ** 2),
+    contacts: metrics.nativeContacts,
+    secondary: metrics.secondaryFormed,
+  };
 }
 
-function renderForces(protein, progress) {
-  const fraction = progress / 100;
+function renderMetrics(protein, metrics) {
+  const hydrogenBonds = 0.65 * metrics.secondary + 0.35 * metrics.contacts;
+  const values = {
+    RMSD: metrics.rmsd.toFixed(2),
+    Radius: metrics.radius.toFixed(1),
+    Surface: Math.round(metrics.surface).toLocaleString('en-US'),
+    'H-bonds': Math.round(protein.hBonds * (0.08 + 0.92 * hydrogenBonds)),
+  };
+  if (metricsProteinId !== protein.id || !$('#metricsGrid [data-metric]')) {
+    metricsProteinId = protein.id;
+    const cards = [
+      ['RMSD', 'Å', '#3e7cf1', 'M0 4C30 5 54 11 77 17s35 9 53 9'],
+      ['Radius', 'Å', '#34bea7', 'M0 3C28 5 55 11 79 17s33 8 51 9'],
+      ['Surface', 'Å²', '#8b65df', 'M0 5C25 8 45 14 65 19s42 8 65 5'],
+      ['H-bonds', '', '#f39a36', 'M0 26C28 25 50 22 73 18s36-9 57-15'],
+    ];
+    $('#metricsGrid').innerHTML = cards.map(([name, unit, colour, shape]) => `
+      <article class="metric-card card">
+        <span>${name}<button type="button" aria-label="About ${name}">?</button></span>
+        <strong><b data-metric="${name}"></b><small>${unit}</small></strong>
+        ${sparkline(colour, shape)}
+      </article>
+    `).join('');
+  }
+  $$('#metricsGrid [data-metric]').forEach((element) => {
+    const value = String(values[element.dataset.metric]);
+    if (element.textContent !== value) element.textContent = value;
+  });
+}
+
+function renderForces(protein, metrics) {
+  const hydrogenBonds = 0.65 * metrics.secondary + 0.35 * metrics.contacts;
   const entries = [
-    ['H-bonds', Math.round(protein.hBonds * fraction), protein.hBonds, '#3e7cf1'],
-    ['Contacts', Math.round(protein.contacts * fraction), protein.contacts, '#34bea7'],
-    ['Salt bridges', Math.round(protein.salts * fraction), protein.salts, '#8b65df'],
+    ['H-bonds', Math.round(protein.hBonds * hydrogenBonds), protein.hBonds, '#3e7cf1'],
+    ['Contacts', Math.round(protein.contacts * metrics.contacts), protein.contacts, '#34bea7'],
+    ['Salt bridges', Math.round(protein.salts * metrics.contacts), protein.salts, '#8b65df'],
     ['Disulfides', protein.disulfides, protein.disulfides || '', '#f39a36'],
   ];
-  $('#forceGrid').innerHTML = entries.map(([label, value, total, colour]) => `
+  const markup = entries.map(([label, value, total, colour]) => `
     <div class="force-item"><span><i style="--force:${colour}"></i>${label}</span><strong>${value}${total !== '' ? `<small> / ${total}</small>` : ''}</strong></div>
   `).join('');
+  const grid = $('#forceGrid');
+  if (grid.dataset.markup !== markup) {
+    grid.innerHTML = markup;
+    grid.dataset.markup = markup;
+  }
+}
+
+function renderFoldingNumbers(protein, structure, progress) {
+  const metrics = foldingMetrics(protein, structure, progress);
+  renderForces(protein, metrics);
+  renderMetrics(protein, metrics);
+  const energy = (protein.energy * (0.3 * metrics.secondary + 0.7 * metrics.contacts)).toFixed(1);
+  $('#energyValue').textContent = energy;
+  $('#energyPill').textContent = `ΔG ≈ ${energy} kcal/mol`;
+  $('#nativeContactsText').innerHTML = `${Math.round(metrics.contacts * 100)}% of native contacts<br/>formed`;
 }
 
 function renderTimeline(state) {
@@ -441,17 +512,31 @@ function render(state) {
   renderLeftPanel(state, viewStructure);
   renderSequence(viewStructure, state);
   renderAnnotations(structure);
-  renderForces(protein, progress);
-  renderMetrics(protein, progress);
+  activeProtein = protein;
+  activeCoordinateStructure = structure;
+  renderFoldingNumbers(protein, structure, progress);
+  lastMetricsAt = performance.now();
   renderTimeline(state);
   renderTemperature(state, protein);
   updateStaticControls(state);
-
-  const energy = (protein.energy * progress / 100).toFixed(1);
-  $('#energyValue').textContent = energy;
-  $('#energyPill').textContent = `ΔG ≈ ${energy} kcal/mol`;
-  $('#nativeContactsText').innerHTML = `${Math.round(progress)}% of native contacts<br/>formed`;
   syncProteinRenderer(state, structure, structureFailure);
+}
+
+// Only the folding progress changed (timeline drag or playback): update the
+// pieces that depend on it and leave lists, panels and the 3D scene setup alone.
+function renderProgress(state) {
+  const progress = Math.max(0, Math.min(100, state.stage));
+  proteinRenderer?.setFoldProgress(progress / 100);
+  renderTimeline(state);
+  if (activeStructure) renderSequenceFoldedness(activeStructure, state);
+  const activeStage = stageForProgress(progress);
+  $$('[data-stage]').forEach((button) => button.classList.toggle('active', Number(button.dataset.stage) === activeStage.id));
+  const now = performance.now();
+  const settled = !state.playing || progress >= 100 || progress <= 0;
+  if (activeProtein && (settled || now - lastMetricsAt >= METRIC_INTERVAL_MS)) {
+    lastMetricsAt = now;
+    renderFoldingNumbers(activeProtein, activeCoordinateStructure, progress);
+  }
 }
 
 function handleStateUpdate(state) {
@@ -460,8 +545,12 @@ function handleStateUpdate(state) {
     : [];
   const residueOnly = changedKeys.length > 0
     && changedKeys.every((key) => ['hoveredResidueKey', 'selectedResidueKey'].includes(key));
+  const progressOnly = changedKeys.length > 0
+    && changedKeys.every((key) => ['stage', 'playing', 'speed'].includes(key));
 
-  if (residueOnly && activeStructure) {
+  if (progressOnly && activeProtein) {
+    renderProgress(state);
+  } else if (residueOnly && activeStructure) {
     renderSequence(activeStructure, state);
     const selectionKey = state.hoveredResidueKey || state.selectedResidueKey || null;
     if (rendererState.selectionKey !== selectionKey) {
@@ -475,26 +564,36 @@ function handleStateUpdate(state) {
 }
 
 function stopPlayback() {
-  if (playbackTimer) window.clearInterval(playbackTimer);
-  playbackTimer = null;
+  if (playbackFrame) cancelAnimationFrame(playbackFrame);
+  playbackFrame = null;
+  lastPlaybackTime = null;
   if (getState().playing) setState({ playing: false });
 }
 
+// Playback advances by real elapsed time on every display frame, so it stays
+// smooth on fast screens and keeps its pace when a frame is slow.
+function playbackTick(now) {
+  if (lastPlaybackTime === null) lastPlaybackTime = now;
+  const elapsed = Math.min(0.1, Math.max(0, (now - lastPlaybackTime) / 1000));
+  lastPlaybackTime = now;
+  const state = getState();
+  const next = Math.min(100, state.stage + elapsed * PLAYBACK_RATE * state.speed);
+  if (next >= 100) {
+    playbackFrame = null;
+    lastPlaybackTime = null;
+    setState({ stage: 100, playing: false });
+    return;
+  }
+  setState({ stage: next });
+  playbackFrame = requestAnimationFrame(playbackTick);
+}
+
 function startPlayback() {
-  if (playbackTimer) return;
+  if (playbackFrame) return;
   if (getState().stage >= 100) setState({ stage: 0 });
   setState({ playing: true });
-  playbackTimer = window.setInterval(() => {
-    const state = getState();
-    const next = Math.min(100, state.stage + state.speed * 1.25);
-    if (next >= 100) {
-      window.clearInterval(playbackTimer);
-      playbackTimer = null;
-      setState({ stage: 100, playing: false });
-      return;
-    }
-    setState({ stage: next });
-  }, 80);
+  lastPlaybackTime = null;
+  playbackFrame = requestAnimationFrame(playbackTick);
 }
 
 function builtInProteinCandidates() {

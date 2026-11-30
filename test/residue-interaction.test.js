@@ -70,8 +70,15 @@ test('Sequence foldedness is local, deterministic, and reaches exact endpoints',
   assert.equal([...atNative.values()].every((value) => value === 1), true);
   assert.deepEqual([...atForty.entries()], [...repeated.entries()]);
   assert.ok(new Set([...atForty.values()].map((value) => value.toFixed(2))).size >= 2);
-  assert.ok([...atForty.values()].some((value) => value > 0.9));
+  assert.ok([...atForty.values()].some((value) => value >= 0.5));
   assert.ok([...atForty.values()].some((value) => value < 0.1));
+
+  // Helices and strands form before loops.
+  const mean = (predicate) => {
+    const values = ubiquitin.residues.filter(predicate).map((residue) => atForty.get(residue.key));
+    return values.reduce((sum, value) => sum + value, 0) / values.length;
+  };
+  assert.ok(mean((residue) => residue.secondary !== 'C') > mean((residue) => residue.secondary === 'C') + 0.3);
 });
 
 test('homomer Sequence foldedness averages equivalent assembly residues', () => {

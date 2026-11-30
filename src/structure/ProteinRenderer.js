@@ -4,10 +4,34 @@ import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
 import { atomColour, colourContext, VDW_RADII } from './colours.js';
 import { backboneChains, inferCovalentBonds } from './pdb.js';
 import { buildBackboneGeometry } from './ribbon-geometry.js';
-import { mixSelectionTint, residueSelectionWeight } from './selection-highlight.js';
+import { mixFoldTint, mixSelectionTint, residueSelectionWeight } from './selection-highlight.js';
+import {
+  cloneStructureForMotion, foldPathwayFor, poseStructure, restoreNativePose,
+} from '../folding/fold-pathway.js';
 
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
 const POINTER_INTERVAL_MS = 1000 / 30;
+const THERMAL_INTERVAL_MS = 1000 / 30;
+const SURFACE_INTERVAL_MS = 160;
+
+function prefersReducedMotion() {
+  return Boolean(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+}
+
+function boundsOfAtoms(atoms) {
+  const min = { x: Infinity, y: Infinity, z: Infinity };
+  const max = { x: -Infinity, y: -Infinity, z: -Infinity };
+  atoms.forEach(({ x, y, z }) => {
+    min.x = Math.min(min.x, x); min.y = Math.min(min.y, y); min.z = Math.min(min.z, z);
+    max.x = Math.max(max.x, x); max.y = Math.max(max.y, y); max.z = Math.max(max.z, z);
+  });
+  return {
+    min,
+    max,
+    center: { x: (min.x + max.x) / 2, y: (min.y + max.y) / 2, z: (min.z + max.z) / 2 },
+    size: { x: max.x - min.x, y: max.y - min.y, z: max.z - min.z },
+  };
+}
 
 function mostFrequent(values) {
   const counts = new Map();
@@ -81,6 +105,21 @@ function addSpatialSelectionShader(material) {
   material.customProgramCacheKey = () => 'foldscape-spatial-selection-v1';
 }
 
+function moveInstances(mesh, atoms, radiusScale) {
+  const matrix = new THREE.Matrix4();
+  const quaternion = new THREE.Quaternion();
+  const position = new THREE.Vector3();
+  const scale = new THREE.Vector3();
+  atoms.forEach((atom, index) => {
+    position.set(atom.x, atom.y, atom.z);
+    scale.setScalar((VDW_RADII[atom.element] || 1.65) * radiusScale);
+    matrix.compose(position, quaternion, scale);
+    mesh.setMatrixAt(index, matrix);
+  });
+  mesh.instanceMatrix.needsUpdate = true;
+  mesh.computeBoundingSphere?.();
+}
+
 function placeInstances(mesh, atoms, radiusScale, colourForAtom) {
   const matrix = new THREE.Matrix4();
   const position = new THREE.Vector3();
@@ -113,6 +152,19 @@ export class ProteinRenderer {
     this.onResidueSelect = options.onResidueSelect || (() => {});
     this.onAnnotationProjection = options.onAnnotationProjection || (() => {});
     this.currentStructure = null;
+    this.nativeStructure = null;
+    this.foldProgress = 1;
+    this.poseProgress = 1;
+    this.poseVersion = 0;
+    this.poseDirty = false;
+    this.lastPoseAt = 0;
+    this.lastSurfaceAt = 0;
+    this.residueFoldedness = null;
+    this.residueFormation = null;
+    this.thermalMotion = !prefersReducedMotion();
+    this.surfacePending = false;
+    this.lastPoseCost = 0;
+    this.viewScale = 1;
     this.currentRepresentation = 'cartoon';
     this.currentColourMode = 'secondary';
     this.currentCameraPreset = 'front';
@@ -228,11 +280,18 @@ export class ProteinRenderer {
   }
 
   setStructure(structure) {
-    if (structure === this.currentStructure) return;
+    if (structure === this.nativeStructure) return;
     this.clearStructure();
-    this.currentStructure = structure;
+    this.nativeStructure = structure;
+    // The renderer draws a private copy whose atoms move along the folding
+    // pathway; the parsed structure itself is never changed.
+    this.currentStructure = structure ? cloneStructureForMotion(structure) : null;
     this.annotationResidueKeys = {};
+    this.poseProgress = 1;
+    this.residueFoldedness = null;
+    this.residueFormation = null;
     if (!structure) return;
+    if (this.foldProgress < 1) this.updatePose(performance.now(), false);
 
     const { center, min, radius } = structure.bounds;
     this.proteinRoot.position.set(-center.x, -center.y, -center.z);
@@ -257,13 +316,19 @@ export class ProteinRenderer {
     const group = new THREE.Group();
     const context = colourContext(this.currentStructure);
     const material = materialForRibbon(kind);
-    backboneChains(this.currentStructure).forEach((residues) => {
+    // Split the chain where the experimental structure has gaps, not where a
+    // stretched intermediate frame happens to have one.
+    backboneChains(this.nativeStructure).forEach((nativeResidues) => {
+      const residues = nativeResidues.map((residue) => this.currentStructure.residues[residue.index]);
       const geometry = buildBackboneGeometry(residues, {
         kind,
         colourMode: this.currentColourMode,
         context,
+        formation: this.residueFormation,
       });
       const mesh = new THREE.Mesh(geometry, material);
+      mesh.userData.ribbonResidues = residues;
+      mesh.userData.ribbonOptions = { kind, colourMode: this.currentColourMode, context };
       mesh.userData.residueMappedGeometry = true;
       mesh.userData.baseColours = new Float32Array(geometry.getAttribute('color').array);
       mesh.userData.residueIndices = new Set(residues.map((residue) => residue.index));
@@ -271,6 +336,7 @@ export class ProteinRenderer {
       mesh.receiveShadow = true;
       group.add(mesh);
     });
+    group.userData.kind = 'ribbon';
     return group;
   }
 
@@ -289,9 +355,12 @@ export class ProteinRenderer {
     mesh.userData.instanceResidueKeys = atoms.map((atom) => this.currentStructure.residues[atom.residueIndex]?.key ?? null);
     mesh.userData.instanceResidueIndices = atoms.map((atom) => atom.residueIndex);
     mesh.userData.baseInstanceColours = new Float32Array(mesh.instanceColor.array);
+    mesh.userData.instanceAtoms = atoms;
+    mesh.userData.radiusScale = radiusScale;
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     group.add(mesh);
+    group.userData.kind = 'atoms';
     return group;
   }
 
@@ -330,11 +399,14 @@ export class ProteinRenderer {
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     group.add(mesh);
+    group.userData.kind = 'sticks';
     return group;
   }
 
   buildSurface() {
-    const { min, max, center, size } = this.currentStructure.bounds;
+    const { min, center, size } = this.poseProgress < 1
+      ? boundsOfAtoms(this.currentStructure.atoms)
+      : this.currentStructure.bounds;
     const span = Math.max(size.x, size.y, size.z) + 7;
     const padding = (span - Math.max(size.x, size.y, size.z)) / 2;
     const material = new THREE.MeshPhysicalMaterial({
@@ -364,7 +436,115 @@ export class ProteinRenderer {
     surface.position.set(center.x, center.y, center.z);
     surface.castShadow = true;
     surface.receiveShadow = true;
+    surface.userData.kind = 'surface';
     return surface;
+  }
+
+  // ------------------------------------------------------------ folding
+
+  /** 0 = unfolded chain, 1 = experimental structure. */
+  setFoldProgress(progress) {
+    const value = Math.max(0, Math.min(1, Number(progress) || 0));
+    if (value === this.foldProgress) return;
+    this.foldProgress = value;
+    this.poseDirty = true;
+  }
+
+  updatePose(timestamp, refresh = true) {
+    const started = performance.now();
+    this.poseDirty = false;
+    this.lastPoseAt = timestamp;
+    if (!this.nativeStructure) return;
+    const progress = this.foldProgress;
+    this.applyViewScale(progress >= 1 ? 1 : foldPathwayFor(this.nativeStructure).viewScaleAt(progress));
+    if (progress >= 1) {
+      if (this.poseProgress === 1) return;
+      restoreNativePose(this.currentStructure);
+      this.residueFoldedness = null;
+      this.residueFormation = null;
+    } else {
+      const pathway = foldPathwayFor(this.nativeStructure);
+      const positions = pathway.positionsAt(progress, this.thermalMotion ? { time: timestamp / 1000 } : {});
+      poseStructure(pathway, positions, this.currentStructure);
+      const foldedness = pathway.foldednessAt(progress);
+      const formation = pathway.formationAt(progress);
+      const residueCount = this.currentStructure.residues.length;
+      this.residueFoldedness = new Float32Array(residueCount).fill(1);
+      this.residueFormation = new Float32Array(residueCount).fill(1);
+      pathway.residues.forEach((residue, i) => {
+        this.residueFoldedness[residue.index] = foldedness[i];
+        this.residueFormation[residue.index] = formation[i];
+      });
+    }
+    this.poseProgress = progress;
+    this.poseVersion += 1;
+    if (refresh && this.activeRepresentation) this.refreshRepresentation(this.activeRepresentation, timestamp);
+    this.lastPoseCost = performance.now() - started;
+  }
+
+  // Dolly the camera out while the chain is spread out and back in as it
+  // folds, relative to wherever the user has zoomed.
+  applyViewScale(scale) {
+    if (!Number.isFinite(scale) || Math.abs(scale - this.viewScale) < 1e-4) return;
+    const offset = this.camera.position.clone().sub(this.controls.target);
+    offset.multiplyScalar(scale / this.viewScale);
+    this.camera.position.copy(this.controls.target).add(offset);
+    this.viewScale = scale;
+  }
+
+  refreshRepresentation(object, timestamp = performance.now()) {
+    if (object.userData.poseVersion === this.poseVersion) return object;
+    const kind = object.userData.kind;
+    if (kind === 'surface') {
+      // Marching cubes is the expensive one: rebuild it a few times a second.
+      const settled = this.poseProgress >= 1;
+      if (!settled && timestamp - this.lastSurfaceAt < SURFACE_INTERVAL_MS) {
+        this.surfacePending = true;
+        return object;
+      }
+      this.surfacePending = false;
+      this.lastSurfaceAt = Number.isFinite(timestamp) ? timestamp : performance.now();
+      const key = this.cacheKey();
+      const replacement = this.buildSurface();
+      replacement.userData.poseVersion = this.poseVersion;
+      this.proteinRoot.remove(object);
+      disposeObject(object);
+      this.proteinRoot.add(replacement);
+      this.representationCache.set(key, replacement);
+      replacement.visible = true;
+      if (this.activeRepresentation === object) {
+        this.activeRepresentation = replacement;
+        this.applySelectionHighlight();
+      }
+      return replacement;
+    }
+    object.traverse((child) => {
+      if (child.userData.ribbonResidues) {
+        buildBackboneGeometry(child.userData.ribbonResidues, {
+          ...child.userData.ribbonOptions,
+          formation: this.residueFormation,
+          geometry: child.geometry,
+        });
+        child.userData.baseColours.set(child.geometry.getAttribute('color').array);
+      }
+      if (child.userData.instanceAtoms) moveInstances(child, child.userData.instanceAtoms, child.userData.radiusScale);
+      if (child.userData.instanceAtomPairs) {
+        const matrix = new THREE.Matrix4();
+        const start = new THREE.Vector3();
+        const end = new THREE.Vector3();
+        child.userData.instanceAtomPairs.forEach(([first, second], index) => {
+          const a = this.currentStructure.atoms[first];
+          const b = this.currentStructure.atoms[second];
+          cylinderTransform(start.set(a.x, a.y, a.z), end.set(b.x, b.y, b.z), 0.13, matrix);
+          child.setMatrixAt(index, matrix);
+        });
+        child.instanceMatrix.needsUpdate = true;
+        child.computeBoundingSphere?.();
+      }
+    });
+    object.userData.poseVersion = this.poseVersion;
+    if (object === this.activeRepresentation) this.applySelectionHighlight();
+    return object;
   }
 
   residueForIntersection(intersection) {
@@ -460,21 +640,21 @@ export class ProteinRenderer {
       const baseColours = object.userData.baseColours;
       const tint = new Float32Array(3);
 
+      const foldedness = this.residueFoldedness;
       if (colourAttribute && residueAttribute && baseColours) {
         const containsSelection = Number.isFinite(selectedIndex)
           && object.userData.residueIndices?.has(selectedIndex);
         for (let vertex = 0; vertex < colourAttribute.count; vertex += 1) {
           const offset = vertex * 3;
+          const residueIndex = Math.round(residueAttribute.getX(vertex));
           const weight = containsSelection
-            ? residueSelectionWeight(Math.round(residueAttribute.getX(vertex)), selectedIndex)
+            ? residueSelectionWeight(residueIndex, selectedIndex)
             : 0;
-          mixSelectionTint(
-            baseColours[offset],
-            baseColours[offset + 1],
-            baseColours[offset + 2],
-            weight,
-            tint,
-          );
+          tint[0] = baseColours[offset];
+          tint[1] = baseColours[offset + 1];
+          tint[2] = baseColours[offset + 2];
+          if (foldedness) mixFoldTint(tint[0], tint[1], tint[2], foldedness[residueIndex] ?? 1, tint);
+          mixSelectionTint(tint[0], tint[1], tint[2], weight, tint);
           colourAttribute.setXYZ(vertex, tint[0], tint[1], tint[2]);
         }
         colourAttribute.needsUpdate = true;
@@ -504,13 +684,16 @@ export class ProteinRenderer {
           const weight = instanceResidueIndices
             ? (instanceResidueIndices[instance] === selectedIndex ? 1 : 0)
             : (instanceResiduePairs[instance]?.includes(selectedIndex) ? 0.82 : 0);
-          mixSelectionTint(
-            baseInstanceColours[offset],
-            baseInstanceColours[offset + 1],
-            baseInstanceColours[offset + 2],
-            weight,
-            tint,
-          );
+          tint[0] = baseInstanceColours[offset];
+          tint[1] = baseInstanceColours[offset + 1];
+          tint[2] = baseInstanceColours[offset + 2];
+          const residueIndex = instanceResidueIndices
+            ? instanceResidueIndices[instance]
+            : instanceResiduePairs[instance]?.[0];
+          if (foldedness && Number.isInteger(residueIndex)) {
+            mixFoldTint(tint[0], tint[1], tint[2], foldedness[residueIndex] ?? 1, tint);
+          }
+          mixSelectionTint(tint[0], tint[1], tint[2], weight, tint);
           instanceColours.setXYZ(instance, tint[0], tint[1], tint[2]);
         }
         instanceColours.needsUpdate = true;
@@ -563,8 +746,11 @@ export class ProteinRenderer {
     if (!object) {
       this.onStatus({ type: 'loading', message: `Building ${this.currentRepresentation} view…` });
       object = this.buildRepresentation();
+      object.userData.poseVersion = this.poseVersion;
       this.representationCache.set(key, object);
       this.proteinRoot.add(object);
+    } else if (object.userData.poseVersion !== this.poseVersion) {
+      object = this.refreshRepresentation(object, Infinity);
     }
     object.visible = true;
     this.activeRepresentation = object;
@@ -607,16 +793,16 @@ export class ProteinRenderer {
     this.currentCameraPreset = preset;
     this.camera.up.set(0, preset === 'top' ? 0 : 1, preset === 'top' ? -1 : 0);
     if (resetZoom || !Number.isFinite(this.camera.position.length())) {
-      this.camera.position.copy(direction.normalize().multiplyScalar(distance));
+      this.camera.position.copy(direction.normalize().multiplyScalar(distance * this.viewScale));
     } else {
       this.camera.position.copy(direction.normalize().multiplyScalar(this.camera.position.length()));
     }
     this.camera.near = Math.max(0.1, distance - radius * 2.1);
-    this.camera.far = distance + radius * 3.2;
+    this.camera.far = distance * 1.5 + radius * 4;
     this.camera.updateProjectionMatrix();
     this.controls.target.set(0, 0, 0);
     this.controls.minDistance = radius * 1.05;
-    this.controls.maxDistance = radius * 8;
+    this.controls.maxDistance = radius * 12;
     this.controls.update();
   }
 
@@ -636,6 +822,17 @@ export class ProteinRenderer {
     if (!this.running) return;
     this.animationFrame = requestAnimationFrame((nextTimestamp) => this.animate(nextTimestamp));
     this.controls.update();
+    const unfolded = this.nativeStructure && this.foldProgress < 1;
+    // Thermal jiggling of unfolded parts. Large proteins get a slower rate so
+    // a paused, half-folded enzyme never keeps the CPU busy.
+    const thermalInterval = Math.max(THERMAL_INTERVAL_MS, this.lastPoseCost * 4);
+    if (this.poseDirty || (unfolded && this.thermalMotion && this.structureVisible
+      && this.currentRepresentation !== 'surface'
+      && timestamp - this.lastPoseAt >= thermalInterval)) {
+      this.updatePose(timestamp);
+    } else if (this.surfacePending && timestamp - this.lastSurfaceAt >= SURFACE_INTERVAL_MS && this.activeRepresentation) {
+      this.refreshRepresentation(this.activeRepresentation, timestamp);
+    }
     this.renderer.render(this.scene, this.camera);
     this.projectAnnotations(timestamp);
   }
