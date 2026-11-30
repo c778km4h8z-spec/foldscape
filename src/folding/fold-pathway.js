@@ -23,6 +23,12 @@ const HELIX_TYPES = new Set(['H', 'G', 'I']);
 const GAP_DISTANCE = 5.2;
 const CONTACT_CUTOFF = 8;
 const CLASH_DISTANCE = 3.9;
+// Strands whose nearest partner is further than this along the chain only
+// form when the chain collapses and brings the partner close.
+const LONG_RANGE_PAIRING = 20;
+const RELAX_ITERATIONS = 16;
+const CLASH_FADE = 2.4;
+const RELAX_KEY_STEP = 0.02;
 
 // Pace & Scholtz (1998) helix propensity, kcal/mol relative to alanine.
 const HELIX_PENALTY = {
@@ -410,6 +416,12 @@ export function createFoldPathway(structure) {
   });
   const strandRanks = rankWithin(strandSeparation);
   strands.forEach((segment, s) => {
+    // A lone strand whose partner is far along the chain has nothing to pair
+    // with until the chain collapses, so it is formed as it docks (below).
+    if (segment.type === 'E' && strandSeparation[s] > Math.log(LONG_RANGE_PAIRING)) {
+      segment.formsOnDocking = true;
+      return;
+    }
     const onset = FOLD_TIMING.strandStart + FOLD_TIMING.strandSpread * strandRanks[s];
     const half = Math.max(1, (segment.end - segment.start) / 2);
     // Hairpins zip outwards from their turn; lone strands from the middle.
@@ -439,6 +451,20 @@ export function createFoldPathway(structure) {
   }
   segments.forEach((segment) => {
     const mean = segment.members.reduce((sum, i) => sum + placeOn[i], 0) / segment.members.length;
+    if (segment.formsOnDocking) {
+      segment.placeOn = mean - 0.03;
+      segment.placeOff = Math.min(0.95, segment.placeOn + FOLD_TIMING.collapseDuration);
+      // It straightens out over the first half of its approach, from the
+      // middle outwards, finishing as it reaches its partner.
+      const half = Math.max(1, (segment.end - segment.start) / 2);
+      const middle = (segment.start + segment.end) / 2;
+      const window = segment.placeOff - segment.placeOn;
+      segment.members.forEach((i) => {
+        localOn[i] = segment.placeOn + window * (0.1 + 0.15 * Math.min(1, Math.abs(i - middle) / half));
+        localOff[i] = localOn[i] + window * 0.45;
+      });
+      return;
+    }
     const formed = Math.max(...segment.members.map((i) => localOff[i]));
     segment.placeOn = Math.max(mean - 0.03, formed - 0.08);
     segment.placeOff = Math.min(0.95, segment.placeOn + FOLD_TIMING.collapseDuration);
@@ -589,7 +615,11 @@ export function createFoldPathway(structure) {
     if (squared >= CLASH_DISTANCE * CLASH_DISTANCE || squared < 1e-12) return;
     const d = Math.sqrt(squared);
     const total = inverseMass[i] + inverseMass[j];
-    const push = ((CLASH_DISTANCE - d) / d) * stiffness * 0.5 / total;
+    // Fade the push out for near-coincident pairs: their separation direction
+    // flips as two straight-line paths cross, and a full push there would
+    // make residues jump from one frame to the next.
+    const fade = d >= CLASH_FADE ? 1 : (d / CLASH_FADE) ** 2 * (3 - 2 * d / CLASH_FADE);
+    const push = ((CLASH_DISTANCE - d) / d) * stiffness * 0.8 * fade / total;
     positions[3 * i] -= ex * push * inverseMass[i];
     positions[3 * i + 1] -= ey * push * inverseMass[i];
     positions[3 * i + 2] -= ez * push * inverseMass[i];
@@ -629,39 +659,44 @@ export function createFoldPathway(structure) {
     }
   }
 
-  function relax(positions, stiffness, rigidity) {
+  function relaxBonds(positions, stiffness, rigidity, iterations) {
     if (stiffness <= 0) return;
     for (let i = 0; i < n; i += 1) inverseMass[i] = 1 - 0.7 * rigidity[i];
-    for (let iteration = 0; iteration < 10; iteration += 1) {
-      for (let i = 0; i < n - 1; i += 1) {
-        const target = bondLength[i];
-        if (!target) continue;
-        const j = i + 1;
-        const dx = positions[3 * j] - positions[3 * i];
-        const dy = positions[3 * j + 1] - positions[3 * i + 1];
-        const dz = positions[3 * j + 2] - positions[3 * i + 2];
-        const d = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1e-6;
-        const total = inverseMass[i] + inverseMass[j];
-        const correction = ((d - target) / d) * stiffness / total;
-        positions[3 * i] += dx * correction * inverseMass[i];
-        positions[3 * i + 1] += dy * correction * inverseMass[i];
-        positions[3 * i + 2] += dz * correction * inverseMass[i];
-        positions[3 * j] -= dx * correction * inverseMass[j];
-        positions[3 * j + 1] -= dy * correction * inverseMass[j];
-        positions[3 * j + 2] -= dz * correction * inverseMass[j];
-      }
-      if (iteration % 3 === 0) resolveClashes(positions, stiffness);
+    for (let iteration = 0; iteration < iterations; iteration += 1) satisfyBonds(positions, stiffness);
+  }
+
+  function satisfyBonds(positions, stiffness) {
+    for (let i = 0; i < n - 1; i += 1) {
+      const target = bondLength[i];
+      if (!target) continue;
+      const j = i + 1;
+      const dx = positions[3 * j] - positions[3 * i];
+      const dy = positions[3 * j + 1] - positions[3 * i + 1];
+      const dz = positions[3 * j + 2] - positions[3 * i + 2];
+      const d = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1e-6;
+      const total = inverseMass[i] + inverseMass[j];
+      const correction = ((d - target) / d) * stiffness / total;
+      positions[3 * i] += dx * correction * inverseMass[i];
+      positions[3 * i + 1] += dy * correction * inverseMass[i];
+      positions[3 * i + 2] += dz * correction * inverseMass[i];
+      positions[3 * j] -= dx * correction * inverseMass[j];
+      positions[3 * j + 1] -= dy * correction * inverseMass[j];
+      positions[3 * j + 2] -= dz * correction * inverseMass[j];
     }
   }
 
-  /**
-   * Cα positions (flat x,y,z array) at `progress` 0–1. `options.time` (seconds)
-   * adds small thermal motion to the parts that are not yet folded.
-   */
-  function positionsAt(progress, options = {}) {
-    const p = clamp01(progress);
-    if (p >= 1) return native.slice();
-    if (n === 0) return new Float64Array(0);
+  function relax(positions, stiffness, rigidity) {
+    if (stiffness <= 0) return;
+    for (let i = 0; i < n; i += 1) inverseMass[i] = 1 - 0.7 * rigidity[i];
+    for (let iteration = 0; iteration < RELAX_ITERATIONS; iteration += 1) {
+      satisfyBonds(positions, stiffness);
+      if (iteration % 2 === 0) resolveClashes(positions, stiffness);
+    }
+  }
+
+  // The pathway before any relaxation: formed elements, rigid-body moves and
+  // loop interpolation, plus how stiff each residue is at this moment.
+  function rawAt(p) {
     const { local, place, segmentPlace } = weightsAt(p);
 
     // Stage 2: local structure forms in place along the coil.
@@ -730,22 +765,72 @@ export function createFoldPathway(structure) {
     }
 
     const rigidity = new Float64Array(n);
-    for (let i = 0; i < n; i += 1) rigidity[i] = segmentOf[i] >= 0 ? local[i] : place[i] * 0.5;
+    const looseness = new Float64Array(n);
+    for (let i = 0; i < n; i += 1) {
+      rigidity[i] = segmentOf[i] >= 0 ? local[i] : place[i] * 0.5;
+      looseness[i] = Math.max(0, 1 - Math.max(rigidity[i], place[i]));
+    }
+    return { positions, rigidity, looseness, settle };
+  }
 
-    if (Number.isFinite(options.time) && options.thermal !== 0) {
-      const amplitude = (options.thermal ?? 0.7) * (1 - settle);
-      const t = options.time;
-      for (let i = 0; i < n; i += 1) {
-        const looseness = 1 - Math.max(rigidity[i], place[i]);
-        if (looseness <= 0) continue;
-        const phase = i * 0.61 + (seed % 97);
-        positions[3 * i] += amplitude * looseness * Math.sin(1.7 * t + phase);
-        positions[3 * i + 1] += amplitude * looseness * Math.sin(2.3 * t + phase * 1.3 + 1.1);
-        positions[3 * i + 2] += amplitude * looseness * Math.sin(1.9 * t + phase * 0.7 + 2.3);
+  // Relaxing (bonds plus clash pushes) is not smooth in progress: when two
+  // interpolated paths pass close by, the push swings round within a frame
+  // or two. So the relaxation is solved at fixed keyframes and its
+  // correction blended between them, which keeps every residue moving
+  // smoothly while still removing clashes and stretched bonds.
+  const correctionCache = new Map();
+  function correctionAt(key) {
+    if (correctionCache.has(key)) return correctionCache.get(key);
+    const p = Math.min(1, key * RELAX_KEY_STEP);
+    let correction = null;
+    if (p < 1) {
+      const raw = rawAt(p);
+      const relaxed = raw.positions.slice();
+      relax(relaxed, 1 - raw.settle, raw.rigidity);
+      correction = new Float64Array(relaxed.length);
+      for (let k = 0; k < relaxed.length; k += 1) correction[k] = relaxed[k] - raw.positions[k];
+    }
+    if (correctionCache.size >= 24) correctionCache.delete(correctionCache.keys().next().value);
+    correctionCache.set(key, correction);
+    return correction;
+  }
+
+  /**
+   * Cα positions (flat x,y,z array) at `progress` 0–1. `options.time` (seconds)
+   * adds small thermal motion to the parts that are not yet folded.
+   */
+  function positionsAt(progress, options = {}) {
+    const p = clamp01(progress);
+    if (p >= 1) return native.slice();
+    if (n === 0) return new Float64Array(0);
+    const { positions, rigidity, looseness, settle } = rawAt(p);
+    const stiffness = 1 - settle;
+
+    if (options.relax !== false && stiffness > 0) {
+      const key = Math.floor(p / RELAX_KEY_STEP);
+      const t = smoothstep(0, 1, p / RELAX_KEY_STEP - key);
+      const before = correctionAt(key);
+      const after = correctionAt(key + 1);
+      for (let k = 0; k < positions.length; k += 1) {
+        positions[k] += (before ? before[k] : 0) * (1 - t) + (after ? after[k] : 0) * t;
       }
     }
 
-    relax(positions, 1 - settle, rigidity);
+    if (Number.isFinite(options.time) && options.thermal !== 0) {
+      const amplitude = (options.thermal ?? 0.7) * stiffness;
+      const time = options.time;
+      for (let i = 0; i < n; i += 1) {
+        if (looseness[i] <= 0) continue;
+        const phase = i * 0.61 + (seed % 97);
+        positions[3 * i] += amplitude * looseness[i] * Math.sin(1.7 * time + phase);
+        positions[3 * i + 1] += amplitude * looseness[i] * Math.sin(2.3 * time + phase * 1.3 + 1.1);
+        positions[3 * i + 2] += amplitude * looseness[i] * Math.sin(1.9 * time + phase * 0.7 + 2.3);
+      }
+    }
+
+    // A light bond-only pass mops up what blending and jiggling leave behind;
+    // it is smooth in progress, unlike the clash pushes.
+    if (options.relax !== false) relaxBonds(positions, stiffness, rigidity, 4);
     return positions;
   }
 

@@ -100,9 +100,11 @@ npm run build
 - `src/structure/annotations.js`：真实结构说明卡与 residue anchor 选择。
 - `src/folding/fold-pathway.js`：确定性的折叠路径教学模型。从带真实 Cα 间距的
   自回避无规卷曲出发；螺旋在螺旋倾向（Pace–Scholtz）最高的一段成核后向两端延伸，
-  β 发夹从转角处像拉链一样配对，先于长程链形成（contact order）；多链装配体
+  β 发夹从转角处像拉链一样配对；配对伙伴在序列上很远的单条 β 链要等塌缩把伙伴
+  带近时才伸直成链（contact order）；多链装配体
   起始时各链分开，靠中心的链先对接，外侧的后到；埋藏的疏水残基先塌缩成保留
   天然拓扑的膨胀“熔球”，再收紧，暴露的 loop 最后到位，终点严格等于 PDB 坐标。
+  键长和碰撞在关键帧上松弛、帧间平滑过渡，残基不会一帧一跳。
   每帧只是进度的纯函数，拖动时间轴来回结果一致；同时给出 Cα RMSD、回转半径、
   天然接触分数 Q 和二级结构形成比例。
 - `src/folding/residue-foldedness.js`：Sequence 逐残基 foldedness；有坐标时直接取自

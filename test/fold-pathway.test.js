@@ -101,6 +101,44 @@ test('separate chains start apart and come together', () => {
   assert.ok(chainGap(pathway.positionsAt(0)) > chainGap(pathway.native) * 1.4);
 });
 
+test('every residue moves smoothly from frame to frame', () => {
+  // One animation frame at normal speed advances progress by about 0.002.
+  for (const [pdbId, chains] of [['1UBI', ['A']], ['3AID', ['A', 'B']]]) {
+    const pathway = createFoldPathway(primaryStructure(pdbId, chains));
+    let previous = pathway.positionsAt(0);
+    let worst = 0;
+    for (let step = 1; step <= 500; step += 1) {
+      const current = pathway.positionsAt(step * 0.002);
+      for (let i = 0; i < pathway.count; i += 1) {
+        worst = Math.max(worst, Math.hypot(
+          current[3 * i] - previous[3 * i],
+          current[3 * i + 1] - previous[3 * i + 1],
+          current[3 * i + 2] - previous[3 * i + 2],
+        ));
+      }
+      previous = current;
+    }
+    assert.ok(worst < 3, `${pdbId} residue jumped ${worst.toFixed(2)} Å in one frame`);
+  }
+});
+
+test('a strand whose partner is far along the chain forms as it docks', () => {
+  const pathway = createFoldPathway(primaryStructure('1UBI', ['A']));
+  // Ubiquitin's C-terminal strand (66–72) pairs with the N-terminal hairpin.
+  const lone = pathway.residues.map((residue, i) => [residue, i])
+    .filter(([residue]) => residue.resSeq >= 66 && residue.resSeq <= 71 && residue.secondary === 'E')
+    .map(([, i]) => i);
+  const hairpin = pathway.residues.map((residue, i) => [residue, i])
+    .filter(([residue]) => residue.resSeq <= 17 && residue.secondary === 'E')
+    .map(([, i]) => i);
+  assert.ok(lone.length >= 3 && hairpin.length >= 6);
+  const mean = (values, indices) => indices.reduce((sum, i) => sum + values[i], 0) / indices.length;
+  const formation = pathway.formationAt(0.4);
+  assert.ok(mean(formation, hairpin) > 0.9, 'the β1–β2 hairpin has formed by 40%');
+  assert.ok(mean(formation, lone) < 0.5, 'the C-terminal strand is still forming at 40%');
+  assert.ok(mean(pathway.formationAt(0.8), lone) > 0.95);
+});
+
 test('posing moves whole residues with their Cα and restores the native atoms', () => {
   const ubiquitin = primaryStructure('1UBI', ['A']);
   const pathway = createFoldPathway(ubiquitin);
