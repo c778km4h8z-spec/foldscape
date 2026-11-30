@@ -797,7 +797,8 @@ export function createFoldPathway(structure) {
 
   /**
    * Cα positions (flat x,y,z array) at `progress` 0–1. `options.time` (seconds)
-   * adds small thermal motion to the parts that are not yet folded.
+   * adds small thermal motion to the parts that are not yet folded;
+   * `options.relax: false` returns the unrelaxed path (for diagnostics).
    */
   function positionsAt(progress, options = {}) {
     const p = clamp01(progress);
