@@ -62,7 +62,24 @@ export function atomColour(atom, structure, mode) {
   return residueColour(residue, mode, colourContext(structure));
 }
 
+// B-factors and chains never change while a structure is shown (folding only
+// moves atoms), so the context is computed once per structure. atomColour
+// used to rebuild it for every atom, which made atom and surface views
+// quadratic in the atom count.
+const contextCache = new WeakMap();
+
 export function colourContext(structure) {
+  if (structure && typeof structure === 'object') {
+    const cached = contextCache.get(structure);
+    if (cached && cached.atoms === structure.atoms) return cached.context;
+    const context = computeColourContext(structure);
+    contextCache.set(structure, { atoms: structure.atoms, context });
+    return context;
+  }
+  return computeColourContext(structure);
+}
+
+function computeColourContext(structure) {
   const bFactors = structure.atoms.map(({ bFactor }) => bFactor).filter(Number.isFinite);
   return {
     chains: structure.chains,

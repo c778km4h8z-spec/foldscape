@@ -12,7 +12,10 @@ import {
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
 const POINTER_INTERVAL_MS = 1000 / 30;
 const THERMAL_INTERVAL_MS = 1000 / 30;
-const SURFACE_INTERVAL_MS = 160;
+// The surface is re-meshed at most this often while folding; the gap grows
+// with how long the last re-mesh took so slow machines keep a steady frame.
+const SURFACE_INTERVAL_MS = 66;
+const SURFACE_INTERVAL_MAX_MS = 220;
 
 function prefersReducedMotion() {
   return Boolean(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
@@ -163,6 +166,7 @@ export class ProteinRenderer {
     this.residueFormation = null;
     this.thermalMotion = !prefersReducedMotion();
     this.surfacePending = false;
+    this.lastSurfaceCost = 0;
     this.lastPoseCost = 0;
     this.viewScale = 1;
     this.currentRepresentation = 'cartoon';
@@ -404,11 +408,6 @@ export class ProteinRenderer {
   }
 
   buildSurface() {
-    const { min, center, size } = this.poseProgress < 1
-      ? boundsOfAtoms(this.currentStructure.atoms)
-      : this.currentStructure.bounds;
-    const span = Math.max(size.x, size.y, size.z) + 7;
-    const padding = (span - Math.max(size.x, size.y, size.z)) / 2;
     const material = new THREE.MeshPhysicalMaterial({
       vertexColors: true,
       roughness: 0.36,
@@ -421,22 +420,41 @@ export class ProteinRenderer {
     addSpatialSelectionShader(material);
     const surface = new MarchingCubes(44, material, false, true, 180000);
     surface.isolation = 76;
+    surface.userData.surfaceResidueLookup = true;
+    surface.castShadow = true;
+    surface.receiveShadow = true;
+    surface.userData.kind = 'surface';
+    this.fillSurface(surface);
+    return surface;
+  }
+
+  // Re-runs marching cubes inside an existing surface, so a folding frame
+  // reuses its buffers and only uploads the triangles actually produced.
+  fillSurface(surface) {
+    const { min, center, size } = this.poseProgress < 1
+      ? boundsOfAtoms(this.currentStructure.atoms)
+      : this.currentStructure.bounds;
+    const span = Math.max(size.x, size.y, size.z) + 7;
+    const padding = (span - Math.max(size.x, size.y, size.z)) / 2;
     const atoms = this.currentStructure.atoms.filter(({ element }) => element !== 'H');
     const stride = Math.max(1, Math.ceil(atoms.length / 1000));
+    const colour = new THREE.Color();
+    surface.reset();
     for (let index = 0; index < atoms.length; index += stride) {
       const atom = atoms[index];
       const x = (atom.x - min.x + padding) / span;
       const y = (atom.y - min.y + padding) / span;
       const z = (atom.z - min.z + padding) / span;
-      surface.addBall(x, y, z, 0.2, 12, new THREE.Color(atomColour(atom, this.currentStructure, this.currentColourMode)));
+      surface.addBall(x, y, z, 0.2, 12, colour.set(atomColour(atom, this.currentStructure, this.currentColourMode)));
     }
     surface.update();
-    surface.userData.surfaceResidueLookup = true;
+    ['position', 'normal', 'color'].forEach((name) => {
+      const attribute = surface.geometry.getAttribute(name);
+      attribute.clearUpdateRanges();
+      attribute.addUpdateRange(0, surface.count * 3);
+    });
     surface.scale.setScalar(span / 2);
     surface.position.set(center.x, center.y, center.z);
-    surface.castShadow = true;
-    surface.receiveShadow = true;
-    surface.userData.kind = 'surface';
     return surface;
   }
 
@@ -492,31 +510,28 @@ export class ProteinRenderer {
     this.viewScale = scale;
   }
 
+  surfaceInterval() {
+    return Math.min(SURFACE_INTERVAL_MAX_MS, Math.max(SURFACE_INTERVAL_MS, (this.lastSurfaceCost || 0) * 4));
+  }
+
   refreshRepresentation(object, timestamp = performance.now()) {
     if (object.userData.poseVersion === this.poseVersion) return object;
     const kind = object.userData.kind;
     if (kind === 'surface') {
       // Marching cubes is the expensive one: rebuild it a few times a second.
       const settled = this.poseProgress >= 1;
-      if (!settled && timestamp - this.lastSurfaceAt < SURFACE_INTERVAL_MS) {
+      if (!settled && timestamp - this.lastSurfaceAt < this.surfaceInterval()) {
         this.surfacePending = true;
         return object;
       }
       this.surfacePending = false;
       this.lastSurfaceAt = Number.isFinite(timestamp) ? timestamp : performance.now();
-      const key = this.cacheKey();
-      const replacement = this.buildSurface();
-      replacement.userData.poseVersion = this.poseVersion;
-      this.proteinRoot.remove(object);
-      disposeObject(object);
-      this.proteinRoot.add(replacement);
-      this.representationCache.set(key, replacement);
-      replacement.visible = true;
-      if (this.activeRepresentation === object) {
-        this.activeRepresentation = replacement;
-        this.applySelectionHighlight();
-      }
-      return replacement;
+      const started = performance.now();
+      this.fillSurface(object);
+      this.lastSurfaceCost = performance.now() - started;
+      object.userData.poseVersion = this.poseVersion;
+      if (this.activeRepresentation === object) this.applySelectionHighlight();
+      return object;
     }
     object.traverse((child) => {
       if (child.userData.ribbonResidues) {
@@ -830,7 +845,7 @@ export class ProteinRenderer {
       && this.currentRepresentation !== 'surface'
       && timestamp - this.lastPoseAt >= thermalInterval)) {
       this.updatePose(timestamp);
-    } else if (this.surfacePending && timestamp - this.lastSurfaceAt >= SURFACE_INTERVAL_MS && this.activeRepresentation) {
+    } else if (this.surfacePending && timestamp - this.lastSurfaceAt >= this.surfaceInterval() && this.activeRepresentation) {
       this.refreshRepresentation(this.activeRepresentation, timestamp);
     }
     this.renderer.render(this.scene, this.camera);

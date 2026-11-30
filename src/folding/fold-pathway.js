@@ -569,10 +569,69 @@ export function createFoldPathway(structure) {
     return result;
   }
 
+  // Scratch buffers for the clash grid, reused across frames so relaxing a
+  // large protein does not allocate on every animation tick.
+  let tableSize = 1;
+  while (tableSize < 2 * n) tableSize *= 2;
+  const cellHead = new Int32Array(tableSize);
+  const cellNext = new Int32Array(n);
+  const cellX = new Int32Array(n);
+  const cellY = new Int32Array(n);
+  const cellZ = new Int32Array(n);
+  const inverseMass = new Float64Array(n);
+  const hashCell = (x, y, z) => (Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791)) & (tableSize - 1);
+
+  function pushApart(positions, i, j, stiffness) {
+    const ex = positions[3 * j] - positions[3 * i];
+    const ey = positions[3 * j + 1] - positions[3 * i + 1];
+    const ez = positions[3 * j + 2] - positions[3 * i + 2];
+    const squared = ex * ex + ey * ey + ez * ez;
+    if (squared >= CLASH_DISTANCE * CLASH_DISTANCE || squared < 1e-12) return;
+    const d = Math.sqrt(squared);
+    const total = inverseMass[i] + inverseMass[j];
+    const push = ((CLASH_DISTANCE - d) / d) * stiffness * 0.5 / total;
+    positions[3 * i] -= ex * push * inverseMass[i];
+    positions[3 * i + 1] -= ey * push * inverseMass[i];
+    positions[3 * i + 2] -= ez * push * inverseMass[i];
+    positions[3 * j] += ex * push * inverseMass[j];
+    positions[3 * j + 1] += ey * push * inverseMass[j];
+    positions[3 * j + 2] += ez * push * inverseMass[j];
+  }
+
+  function resolveClashes(positions, stiffness) {
+    const cell = CLASH_DISTANCE;
+    cellHead.fill(-1);
+    // Insert in descending order so each bucket lists residues ascending.
+    for (let i = n - 1; i >= 0; i -= 1) {
+      const x = Math.floor(positions[3 * i] / cell);
+      const y = Math.floor(positions[3 * i + 1] / cell);
+      const z = Math.floor(positions[3 * i + 2] / cell);
+      cellX[i] = x; cellY[i] = y; cellZ[i] = z;
+      const slot = hashCell(x, y, z);
+      cellNext[i] = cellHead[slot];
+      cellHead[slot] = i;
+    }
+    for (let i = 0; i < n; i += 1) {
+      const cx = cellX[i];
+      const cy = cellY[i];
+      const cz = cellZ[i];
+      for (let dx = -1; dx <= 1; dx += 1) for (let dy = -1; dy <= 1; dy += 1) for (let dz = -1; dz <= 1; dz += 1) {
+        const x = cx + dx;
+        const y = cy + dy;
+        const z = cz + dz;
+        for (let j = cellHead[hashCell(x, y, z)]; j >= 0; j = cellNext[j]) {
+          // Different cells can share a hash slot; skip residues from them.
+          if (j <= i || cellX[j] !== x || cellY[j] !== y || cellZ[j] !== z) continue;
+          if (pieceOf[i] === pieceOf[j] && j - i < 3) continue;
+          pushApart(positions, i, j, stiffness);
+        }
+      }
+    }
+  }
+
   function relax(positions, stiffness, rigidity) {
     if (stiffness <= 0) return;
-    const inverseMass = Float64Array.from(rigidity, (value) => 1 - 0.7 * value);
-    const cell = CLASH_DISTANCE;
+    for (let i = 0; i < n; i += 1) inverseMass[i] = 1 - 0.7 * rigidity[i];
     for (let iteration = 0; iteration < 10; iteration += 1) {
       for (let i = 0; i < n - 1; i += 1) {
         const target = bondLength[i];
@@ -581,7 +640,7 @@ export function createFoldPathway(structure) {
         const dx = positions[3 * j] - positions[3 * i];
         const dy = positions[3 * j + 1] - positions[3 * i + 1];
         const dz = positions[3 * j + 2] - positions[3 * i + 2];
-        const d = Math.hypot(dx, dy, dz) || 1e-6;
+        const d = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1e-6;
         const total = inverseMass[i] + inverseMass[j];
         const correction = ((d - target) / d) * stiffness / total;
         positions[3 * i] += dx * correction * inverseMass[i];
@@ -591,38 +650,7 @@ export function createFoldPathway(structure) {
         positions[3 * j + 1] -= dy * correction * inverseMass[j];
         positions[3 * j + 2] -= dz * correction * inverseMass[j];
       }
-      if (iteration % 3 !== 0) continue;
-      const grid = new Map();
-      for (let i = 0; i < n; i += 1) {
-        const k = `${Math.floor(positions[3 * i] / cell)},${Math.floor(positions[3 * i + 1] / cell)},${Math.floor(positions[3 * i + 2] / cell)}`;
-        if (!grid.has(k)) grid.set(k, []);
-        grid.get(k).push(i);
-      }
-      for (let i = 0; i < n; i += 1) {
-        const cx = Math.floor(positions[3 * i] / cell);
-        const cy = Math.floor(positions[3 * i + 1] / cell);
-        const cz = Math.floor(positions[3 * i + 2] / cell);
-        for (let dx = -1; dx <= 1; dx += 1) for (let dy = -1; dy <= 1; dy += 1) for (let dz = -1; dz <= 1; dz += 1) {
-          const bucket = grid.get(`${cx + dx},${cy + dy},${cz + dz}`);
-          if (!bucket) continue;
-          bucket.forEach((j) => {
-            if (j <= i || (pieceOf[i] === pieceOf[j] && j - i < 3)) return;
-            const ex = positions[3 * j] - positions[3 * i];
-            const ey = positions[3 * j + 1] - positions[3 * i + 1];
-            const ez = positions[3 * j + 2] - positions[3 * i + 2];
-            const d = Math.hypot(ex, ey, ez);
-            if (d >= CLASH_DISTANCE || d < 1e-6) return;
-            const total = inverseMass[i] + inverseMass[j];
-            const push = ((CLASH_DISTANCE - d) / d) * stiffness * 0.5 / total;
-            positions[3 * i] -= ex * push * inverseMass[i];
-            positions[3 * i + 1] -= ey * push * inverseMass[i];
-            positions[3 * i + 2] -= ez * push * inverseMass[i];
-            positions[3 * j] += ex * push * inverseMass[j];
-            positions[3 * j + 1] += ey * push * inverseMass[j];
-            positions[3 * j + 2] += ez * push * inverseMass[j];
-          });
-        }
-      }
+      if (iteration % 3 === 0) resolveClashes(positions, stiffness);
     }
   }
 
