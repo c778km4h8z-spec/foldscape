@@ -588,6 +588,51 @@ button { border: 0; background: none; }
 .about-dialog p:not(.dialog-kicker) { color: var(--muted); font-size: 12px; line-height: 1.65; }
 .dialog-kicker { color: var(--coral); font-size: 9px; font-weight: 800; letter-spacing: .13em; text-transform: uppercase; }
 .dialog-close { position: absolute; right: 14px; top: 12px; width: 30px; height: 30px; color: var(--muted); font-size: 21px; }
+
+/* DNA → Protein */
+.dna-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  color: var(--ink);
+  background: var(--card);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.dna-button svg { width: 16px; height: 16px; fill: none; stroke: var(--purple); stroke-width: 1.8; stroke-linecap: round; }
+.dna-button:hover { border-color: var(--line-strong); }
+.dna-dialog { width: min(560px, calc(100vw - 32px)); }
+.dna-dialog h2 { font-size: 24px; }
+.dna-form label { display: block; margin-bottom: 6px; color: var(--muted); font-size: 11px; }
+.dna-form textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--ink);
+  background: var(--card-soft);
+  font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  word-break: break-all;
+  resize: vertical;
+}
+.dna-form textarea:focus { outline: 2px solid var(--purple); outline-offset: 1px; }
+.dna-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; color: var(--muted); font-size: 11px; }
+.dna-actions button { padding: 6px 10px; border: 1px solid var(--line); border-radius: 9px; color: var(--ink); background: var(--card-soft); font-size: 11px; cursor: pointer; }
+.dna-actions .dna-submit { margin-left: auto; border-color: transparent; color: #fff; background: var(--purple); font-weight: 700; }
+.dna-result dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 12px; margin: 14px 0 0; font-size: 11px; }
+.dna-result dt { color: var(--muted); font-weight: 700; }
+.dna-result dd { margin: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
+.dna-dialog p.dna-status { min-height: 1em; margin-top: 12px; color: var(--ink); font-size: 12px; }
+.dna-dialog p.dna-status.loading { color: var(--orange); }
+.dna-dialog p.dna-status.success { color: var(--mint); }
+.dna-dialog p.dna-status.error { color: var(--coral); }
+.dna-dialog p.dna-note { margin-top: 10px; font-size: 10.5px; }
 .about-protein-mode .funnel-card::after {
   content: 'A compact regulatory protein that labels other proteins for recycling. This text panel will receive the full reference content in the interaction phase.';
   position: absolute;

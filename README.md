@@ -80,6 +80,13 @@ npm run build
 - `src/main.js`：界面状态与 3D 渲染器之间的交互连接。
 - `src/styles.css`：布局、主题和组件视觉。
 - `src/structure/pdb.js`：PDB 固定列解析、主链拆分和共价键推断。
+- `src/dna/translate.js`：DNA → mRNA 转录与标准遗传密码翻译（第一个 AUG 到第一个终止密码子）。
+- `src/dna/match-builtin.js`：判断翻译结果是否就是内置蛋白（完全相同，或互相包含且覆盖 ≥ 90%）。
+- `src/dna/custom-protein.js`：用户蛋白的目录条目，Live read-outs 按长度和组成粗略估算。
+- `src/structure/esmfold.js`：调用公共 ESMFold 接口在线预测结构（≤ 400 个氨基酸、需联网、
+  可能被限流）；把 pLDDT 换成 0–100，失败时只显示序列。
+- `src/structure/secondary-from-ca.js`：只用 Cα 距离粗估螺旋和折叠片，给没有 HELIX/SHEET
+  记录的预测模型上色；在内置结构上与 PDB 记录约 76–91% 一致，不等同 DSSP。
 - `src/structure/ribbon-geometry.js`：Catmull–Rom 中心线、稳定平行移动标架、
   helix / sheet / loop 厚 ribbon 与 sheet 箭头。
 - `src/structure/ProteinRenderer.js`：Three.js 场景、五种表示、相机、灯光和阴影。

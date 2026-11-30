@@ -1,9 +1,15 @@
 import { proteinById, proteins, stageForProgress, stages } from './data/proteins.js';
+import { customProteinProfile } from './dna/custom-protein.js';
+import { chainSequences, matchBuiltInProtein } from './dna/match-builtin.js';
+import { translateDna } from './dna/translate.js';
 import { getState, setState, subscribe } from './state.js';
 import { estimateResidueFoldedness, foldednessForDisplayResidue } from './folding/residue-foldedness.js';
 import { createAnnotationAnchors } from './structure/annotations.js';
 import { structureElements } from './structure/elements.js';
-import { hasLocalStructure, getLocalStructure } from './structure/local-structures.js';
+import {
+  parsePredictedStructure, predictionBlocker, requestPrediction, sequenceOnlyStructure,
+} from './structure/esmfold.js';
+import { hasLocalStructure, getLocalStructure, localStructureIds } from './structure/local-structures.js';
 import { ProteinRenderer } from './structure/ProteinRenderer.js';
 import { aminoAcidInfo, residueByKey, residueCode, secondaryLabel } from './structure/residue-data.js';
 import { createSequenceView, displayKeyForResidue, isSequenceGap } from './structure/sequence.js';
@@ -19,8 +25,22 @@ let annotationStructure = null;
 let annotationAnchors = {};
 let activeStructure = null;
 let lastRenderedState = null;
+// Proteins translated from the user's DNA, newest last. Each entry:
+// { id, protein, sequenceStructure, structure, failure }.
+const customEntries = new Map();
+const MAX_CUSTOM_ENTRIES = 5;
+let customCounter = 0;
+let predictionController = null;
+let builtInCandidates = null;
+
+const EXAMPLE_GENES = {
+  ubiquitin: 'ATGCAGATTTTTGTGAAAACCCTGACCGGCAAAACCATTACCCTGGAAGTGGAACCGAGCGATACCATTGAAAACGTGAAAGCGAAAATTCAGGATAAAGAAGGCATTCCGCCGGATCAGCAGCGTCTGATTTTTGCGGGCAAACAGCTGGAAGATGGCCGTACCCTGAGCGATTATAACATTCAGAAAGAAAGCACCCTGCATCTGGTGCTGCGTCTGCGTGGCGGCTAA',
+  trpcage: 'ATGAACCTGTATATTCAGTGGCTGAAAGATGGCGGCCCGAGCAGCGGCCGTCCGCCGCCGAGCTAA',
+};
+
 const rendererState = {
   proteinId: null,
+  structure: undefined,
   representation: null,
   colourMode: null,
   cameraPreset: null,
@@ -36,9 +56,10 @@ function updateRendererStatus({ type, message }) {
   $('span', status).textContent = message;
 }
 
-function updateStructureError(message = '') {
+function updateStructureError(message = '', title = '3D structure unavailable') {
   const error = $('#structureError');
   if (!error) return;
+  $('strong', error).textContent = title;
   $('span', error).textContent = message;
 }
 
@@ -63,20 +84,30 @@ function syncProteinRenderer(state, structure, structureFailure = null) {
   if (!proteinRenderer) return;
 
   if (!structure) {
-    if (rendererState.proteinId !== state.proteinId) proteinRenderer.setStructure(null);
+    if (rendererState.structure !== null) proteinRenderer.setStructure(null);
     rendererState.proteinId = state.proteinId;
+    rendererState.structure = null;
     viewer.classList.remove('webgl-ready');
     viewer.classList.add('webgl-fallback');
-    updateStructureError(structureFailure?.message || `${state.proteinId} has no valid local PDB structure.`);
-    updateRendererStatus({ type: 'fallback', message: `${state.proteinId} structure error` });
+    updateStructureError(
+      structureFailure?.message || `${state.proteinId} has no valid local PDB structure.`,
+      structureFailure?.title,
+    );
+    updateRendererStatus({
+      type: structureFailure?.statusType || 'fallback',
+      message: structureFailure?.status || `${state.proteinId} structure error`,
+    });
     return;
   }
 
   viewer.classList.remove('webgl-fallback');
-  if (rendererState.proteinId !== state.proteinId) {
-    updateRendererStatus({ type: 'loading', message: `Parsing ${state.proteinId} locally…` });
+  // Keyed on the structure object, so a prediction that arrives for the
+  // protein already on screen is still sent to the renderer.
+  if (rendererState.structure !== structure) {
+    updateRendererStatus({ type: 'loading', message: `Building ${state.proteinId} in 3D…` });
     proteinRenderer.setStructure(structure);
     rendererState.proteinId = state.proteinId;
+    rendererState.structure = structure;
     rendererState.cameraPreset = null;
     rendererState.selectionKey = null;
     rendererState.annotationStructure = null;
@@ -120,7 +151,8 @@ function thumbnailMarkup(protein) {
 
 function renderProteinList(query = '') {
   const term = query.trim().toLowerCase();
-  const visible = proteins.filter((protein) => `${protein.name} ${protein.id} ${protein.tag} ${protein.topic}`.toLowerCase().includes(term));
+  const catalogue = [...customEntries.values()].reverse().map(({ protein }) => protein).concat(proteins);
+  const visible = catalogue.filter((protein) => `${protein.name} ${protein.id} ${protein.tag} ${protein.topic}`.toLowerCase().includes(term));
   $('#proteinCount').textContent = visible.length;
   $('#proteinList').innerHTML = visible.map((protein) => `
     <button class="protein-item ${protein.id === getState().proteinId ? 'active' : ''}" data-protein="${protein.id}" type="button">
@@ -235,7 +267,10 @@ function renderSequence(structure, state) {
   $('.residue-swatch', preview).textContent = residue.oneLetter;
   $('.residue-swatch', preview).style.background = info.colour;
   $('strong', preview).textContent = `${info.name} ${residue.resSeq}${residue.insertionCode || ''} · Chain ${residue.chainId}`;
-  $('small', preview).textContent = `${info.chemistry} · ${secondaryLabel(residue.secondary)} · B-factor ${bFactor.toFixed(1)}`;
+  const confidence = structure?.sequenceOnly
+    ? 'no 3D model'
+    : `${structure?.bFactorLabel ?? 'B-factor'} ${bFactor.toFixed(1)}`;
+  $('small', preview).textContent = `${info.chemistry} · ${secondaryLabel(residue.secondary)} · ${confidence}`;
 }
 
 function renderAnnotations(structure) {
@@ -383,20 +418,28 @@ function updateStaticControls(state) {
 }
 
 function render(state) {
-  const protein = proteinById(state.proteinId);
+  const custom = customEntries.get(state.proteinId);
+  const protein = custom?.protein ?? proteinById(state.proteinId);
   const progress = Math.max(0, Math.min(100, state.stage));
   let structure = null;
   let structureFailure = null;
-  try {
-    structure = getLocalStructure(state.proteinId);
-  } catch (error) {
-    structureFailure = error;
-    console.error(`Foldscape could not parse ${state.proteinId}.`, error);
+  if (custom) {
+    structure = custom.structure;
+    structureFailure = structure ? null : custom.failure;
+  } else {
+    try {
+      structure = getLocalStructure(state.proteinId);
+    } catch (error) {
+      structureFailure = error;
+      console.error(`Foldscape could not parse ${state.proteinId}.`, error);
+    }
   }
-  activeStructure = structure;
+  // Without coordinates the sequence strip still shows the translated protein.
+  const viewStructure = structure ?? custom?.sequenceStructure ?? null;
+  activeStructure = viewStructure;
   renderProteinList($('#proteinSearch').value);
-  renderLeftPanel(state, structure);
-  renderSequence(structure, state);
+  renderLeftPanel(state, viewStructure);
+  renderSequence(viewStructure, state);
   renderAnnotations(structure);
   renderForces(protein, progress);
   renderMetrics(protein, progress);
@@ -454,6 +497,112 @@ function startPlayback() {
   }, 80);
 }
 
+function builtInProteinCandidates() {
+  if (builtInCandidates) return builtInCandidates;
+  builtInCandidates = localStructureIds().flatMap((id) => {
+    try {
+      return [{ id, name: proteinById(id).name, sequences: chainSequences(getLocalStructure(id)) }];
+    } catch {
+      return [];
+    }
+  });
+  return builtInCandidates;
+}
+
+function setDnaStatus(message, tone = '') {
+  const status = $('#dnaStatus');
+  status.textContent = message;
+  status.className = `dna-status ${tone}`;
+}
+
+function showTranslation(result) {
+  $('#dnaResult').hidden = false;
+  $('#dnaMrna').textContent = result.mrna.length > 90 ? `${result.mrna.slice(0, 90)}… (${result.mrna.length} nt)` : result.mrna;
+  $('#dnaProtein').textContent = result.protein;
+  const start = result.startFound ? `Starts at AUG, base ${result.startIndex + 1}` : 'No AUG found, read from base 1';
+  const stop = result.stopCodon ? `stops at ${result.stopCodon}` : 'no stop codon before the end';
+  $('#dnaFrame').textContent = `${start}; ${stop}; ${result.protein.length} amino acids.`;
+}
+
+function addCustomEntry(entry) {
+  customEntries.set(entry.id, entry);
+  const current = getState().proteinId;
+  for (const id of customEntries.keys()) {
+    if (customEntries.size <= MAX_CUSTOM_ENTRIES) break;
+    if (id !== current) customEntries.delete(id);
+  }
+}
+
+async function handleDnaSubmit(event) {
+  event.preventDefault();
+  let result;
+  try {
+    result = translateDna($('#dnaInput').value);
+  } catch (error) {
+    $('#dnaResult').hidden = true;
+    setDnaStatus(error.message, 'error');
+    return;
+  }
+  showTranslation(result);
+  predictionController?.abort();
+  predictionController = null;
+
+  const match = matchBuiltInProtein(result.protein, builtInProteinCandidates());
+  if (match) {
+    setDnaStatus(`This is ${match.name} (${match.id}). Showing its experimental PDB structure.`, 'success');
+    setState({ proteinId: match.id, hoveredResidueKey: null, selectedResidueKey: null });
+    return;
+  }
+
+  customCounter += 1;
+  const id = `DNA-${customCounter}`;
+  const blocker = predictionBlocker(result.protein);
+  const entry = {
+    id,
+    protein: customProteinProfile(result.protein, { id }),
+    sequenceStructure: sequenceOnlyStructure(result.protein, id),
+    structure: null,
+    failure: blocker
+      ? { title: 'Sequence only', message: blocker, status: 'Sequence only' }
+      : {
+        title: 'Predicting structure…',
+        message: 'ESMFold is folding your protein online. Long sequences can take up to about half a minute.',
+        status: 'Predicting with ESMFold…',
+        statusType: 'loading',
+      },
+  };
+  addCustomEntry(entry);
+  setState({ proteinId: id, hoveredResidueKey: null, selectedResidueKey: null });
+
+  if (blocker) {
+    setDnaStatus(`Not a built-in protein. ${blocker} Showing the sequence only.`, 'error');
+    return;
+  }
+  setDnaStatus('Not a built-in protein. Predicting its structure with ESMFold…', 'loading');
+
+  const controller = new AbortController();
+  predictionController = controller;
+  try {
+    const pdbText = await requestPrediction(result.protein, { signal: controller.signal });
+    entry.structure = parsePredictedStructure(pdbText, { id, sequence: result.protein });
+    entry.protein = customProteinProfile(result.protein, { id, predicted: true });
+    entry.failure = null;
+    setDnaStatus('Predicted by ESMFold. Colour by B-factor to see its confidence (pLDDT); secondary structure is estimated from the model.', 'success');
+  } catch (error) {
+    if (error.code === 'cancelled') return;
+    entry.failure = {
+      title: 'Prediction unavailable',
+      message: `${error.message} Showing the sequence only.`,
+      status: 'Sequence only',
+    };
+    setDnaStatus(`${error.message} Showing the sequence only.`, 'error');
+  } finally {
+    if (predictionController === controller) predictionController = null;
+  }
+  if (getState().proteinId === id) setState({});
+  else renderProteinList($('#proteinSearch').value);
+}
+
 function bindEvents() {
   $('#proteinSearch').addEventListener('input', (event) => renderProteinList(event.target.value));
   $$('.mode-button').forEach((button) => button.addEventListener('click', () => setState({ mode: button.dataset.mode })));
@@ -483,10 +632,21 @@ function bindEvents() {
     setState({ cameraPreset: 'front' });
   });
   $('#saveScreenshot').addEventListener('click', () => {
-    if (proteinRenderer && hasLocalStructure(getState().proteinId)) {
-      proteinRenderer.downloadScreenshot(`foldscape-${getState().proteinId.toLowerCase()}.png`);
+    const { proteinId } = getState();
+    if (proteinRenderer && (hasLocalStructure(proteinId) || customEntries.get(proteinId)?.structure)) {
+      proteinRenderer.downloadScreenshot(`foldscape-${proteinId.toLowerCase()}.png`);
     }
   });
+
+  const dnaDialog = $('#dnaDialog');
+  $('#dnaButton').addEventListener('click', () => dnaDialog.showModal());
+  $('#closeDna').addEventListener('click', () => dnaDialog.close());
+  dnaDialog.addEventListener('click', (event) => { if (event.target === dnaDialog) dnaDialog.close(); });
+  $('#dnaForm').addEventListener('submit', handleDnaSubmit);
+  $$('[data-dna-example]').forEach((button) => button.addEventListener('click', () => {
+    $('#dnaInput').value = EXAMPLE_GENES[button.dataset.dnaExample];
+    $('#dnaInput').focus();
+  }));
 
   const dialog = $('#aboutDialog');
   $('#helpButton').addEventListener('click', () => dialog.showModal());
