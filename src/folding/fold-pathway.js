@@ -35,7 +35,7 @@ export const FOLD_TIMING = Object.freeze({
   strandStart: 0.17, strandSpread: 0.15, strandDuration: 0.13,
   collapseStart: 0.30, collapseSpread: 0.22, collapseDuration: 0.36,
   globuleExpansion: 0.32, globuleEnd: [0.52, 0.92],
-  chainSeparation: 0.85, chainEnd: [0.34, 0.84],
+  chainSeparation: 0.85, chainGap: 15, chainDock: [0.34, 0.84], chainStagger: 0.26,
   settle: [0.86, 1],
 });
 
@@ -217,6 +217,53 @@ function buildSegments(residues, pieces) {
   return segments;
 }
 
+/**
+ * Strands joined by a short turn that pair with each other in the native
+ * structure (β-hairpins and meanders) fold as one local unit, zipping up from
+ * the turn. Long-range strands stay separate and only pair during collapse.
+ */
+function mergeHairpins(segments, native, pieceOf, maxTurn = 8, maxLength = 56) {
+  const strands = segments.filter((segment) => segment.type === 'E').sort((a, b) => a.start - b.start);
+  const parent = new Map(strands.map((segment) => [segment, segment]));
+  const find = (segment) => (parent.get(segment) === segment ? segment : find(parent.get(segment)));
+  const turns = new Map();
+  for (let k = 0; k + 1 < strands.length; k += 1) {
+    const first = strands[k];
+    const second = strands[k + 1];
+    if (pieceOf[first.end] !== pieceOf[second.start] || second.start - first.end - 1 > maxTurn) continue;
+    let paired = 0;
+    first.members.forEach((i) => second.members.forEach((j) => { if (distance(native, i, j) < 5.6) paired += 1; }));
+    if (paired < 2) continue;
+    const root = find(first);
+    if (second.end - root.start + 1 > maxLength) continue;
+    parent.set(find(second), root);
+    if (!turns.has(root)) turns.set(root, []);
+    turns.get(root).push((first.end + second.start) / 2);
+  }
+  const groups = new Map();
+  strands.forEach((segment) => {
+    const root = find(segment);
+    if (!groups.has(root)) groups.set(root, []);
+    groups.get(root).push(segment);
+  });
+  const merged = new Set();
+  const units = [];
+  groups.forEach((members, root) => {
+    if (members.length < 2) return;
+    members.forEach((segment) => merged.add(segment));
+    const start = Math.min(...members.map((segment) => segment.start));
+    const end = Math.max(...members.map((segment) => segment.end));
+    units.push({
+      type: 'B',
+      start,
+      end,
+      members: Array.from({ length: end - start + 1 }, (_, k) => start + k),
+      turns: turns.get(root) ?? [(start + end) / 2],
+    });
+  });
+  return segments.filter((segment) => !merged.has(segment)).concat(units).sort((a, b) => a.start - b.start);
+}
+
 function neighbourCounts(native, n) {
   const counts = new Float64Array(n);
   const cell = 10;
@@ -306,7 +353,7 @@ export function createFoldPathway(structure) {
   const bondLength = new Float64Array(n);
   for (let i = 0; i < n - 1; i += 1) if (pieceOf[i] === pieceOf[i + 1]) bondLength[i] = distance(native, i, i + 1);
 
-  const segments = buildSegments(residues, pieces);
+  const segments = mergeHairpins(buildSegments(residues, pieces), native, pieceOf);
   const segmentOf = new Int32Array(n).fill(-1);
   segments.forEach((segment, s) => segment.members.forEach((i) => { segmentOf[i] = s; }));
 
@@ -319,8 +366,8 @@ export function createFoldPathway(structure) {
   const localOn = new Float64Array(n).fill(Infinity);
   const localOff = new Float64Array(n).fill(Infinity);
   const helices = segments.filter((segment) => segment.type === 'H');
-  const strands = segments.filter((segment) => segment.type === 'E');
-
+  // Strand units: hairpins/meanders ('B') and lone strands ('E').
+  const strands = segments.filter((segment) => segment.type === 'E' || segment.type === 'B');
   const helixRanks = rankWithin(helices.map((segment) => segment.members
     .reduce((sum, i) => sum + (HELIX_PENALTY[residues[i].oneLetter] ?? 0.7), 0) / segment.members.length));
   helices.forEach((segment, h) => {
@@ -341,10 +388,14 @@ export function createFoldPathway(structure) {
     });
   });
 
-  // Strands pair with a partner; short-range partners (hairpins) form first,
-  // the "contact order" rule.
-  const strandResidues = strands.flatMap((segment) => segment.members);
+  // Strands need a partner. Hairpins (partner a few residues away) form
+  // first; strands whose partner is far along the chain wait for collapse.
+  // This is the "contact order" rule.
+  const strandResidues = strands.flatMap((segment) => segment.members.filter((i) => residues[i].secondary === 'E'));
   const strandSeparation = strands.map((segment) => {
+    if (segment.type === 'B') {
+      return Math.log(2 + Math.min(...segment.turns.map((turn) => Math.abs(turn - segment.start))));
+    }
     const separations = segment.members.map((i) => {
       let best = Infinity;
       strandResidues.forEach((j) => {
@@ -360,10 +411,12 @@ export function createFoldPathway(structure) {
   const strandRanks = rankWithin(strandSeparation);
   strands.forEach((segment, s) => {
     const onset = FOLD_TIMING.strandStart + FOLD_TIMING.strandSpread * strandRanks[s];
-    const middle = (segment.start + segment.end) / 2;
     const half = Math.max(1, (segment.end - segment.start) / 2);
+    // Hairpins zip outwards from their turn; lone strands from the middle.
+    const origins = segment.type === 'B' ? segment.turns : [(segment.start + segment.end) / 2];
     segment.members.forEach((i) => {
-      localOn[i] = onset + 0.04 * Math.abs(i - middle) / half;
+      const fromOrigin = Math.min(...origins.map((origin) => Math.abs(i - origin)));
+      localOn[i] = onset + (segment.type === 'B' ? 0.06 : 0.04) * Math.min(1, fromOrigin / half);
       localOff[i] = localOn[i] + FOLD_TIMING.strandDuration;
     });
   });
@@ -405,7 +458,31 @@ export function createFoldPathway(structure) {
   const random = mulberry32(seed);
   const unfolded = new Float64Array(n * 3);
   const multiChain = chainIds.length > 1;
-  const separate = multiChain ? FOLD_TIMING.chainSeparation : 0;
+  // Unfolded chains start apart: their centres are pushed out from the
+  // assembly centre far enough that neighbouring chains do not overlap.
+  let separate = 0;
+  if (multiChain) {
+    let closest = Infinity;
+    chainIds.forEach((first, a) => chainIds.slice(a + 1).forEach((second) => {
+      const [p, q] = [chainCentre.get(first), chainCentre.get(second)];
+      closest = Math.min(closest, Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]));
+    }));
+    separate = Math.min(4, Math.max(FOLD_TIMING.chainSeparation, FOLD_TIMING.chainGap / Math.max(1, closest) - 1));
+  }
+  // Chains closest to the assembly centre dock first and the rest add on in
+  // turn, like a fibril growing on its template; a dimer docks together.
+  const chainDistance = new Map(chainIds.map((chainId) => {
+    const c = chainCentre.get(chainId);
+    return [chainId, Math.hypot(c[0] - globalCentre[0], c[1] - globalCentre[1], c[2] - globalCentre[2])];
+  }));
+  const distances = [...new Set([...chainDistance.values()].map((value) => value.toFixed(1)))].sort((a, b) => a - b);
+  const chainDock = new Map(chainIds.map((chainId) => {
+    const level = distances.length > 1 ? distances.indexOf(chainDistance.get(chainId).toFixed(1)) / (distances.length - 1) : 0;
+    const [start, end] = FOLD_TIMING.chainDock;
+    const stagger = chainIds.length > 2 ? FOLD_TIMING.chainStagger : 0;
+    const onset = start + stagger * level;
+    return [chainId, [onset, Math.min(0.9, onset + (end - start) - stagger)]];
+  }));
   pieces.forEach((piece) => {
     const members = Array.from({ length: piece.end - piece.start + 1 }, (_, k) => piece.start + k);
     const centre = centroid(native, members);
@@ -580,7 +657,9 @@ export function createFoldPathway(structure) {
     // Target: an expanded native-topology globule that tightens over time,
     // with separate chains drifting together.
     const globule = FOLD_TIMING.globuleExpansion * (1 - smoothstep(...FOLD_TIMING.globuleEnd, p));
-    const association = multiChain ? FOLD_TIMING.chainSeparation * (1 - smoothstep(...FOLD_TIMING.chainEnd, p)) : 0;
+    const association = new Map(chainIds.map((chainId) => [
+      chainId, separate * (1 - smoothstep(...chainDock.get(chainId), p)),
+    ]));
     const target = new Float64Array(n * 3);
     for (let i = 0; i < n; i += 1) {
       const chain = chainCentre.get(residues[i].chainId);
@@ -588,7 +667,7 @@ export function createFoldPathway(structure) {
       for (let axis = 0; axis < 3; axis += 1) {
         target[3 * i + axis] = native[3 * i + axis]
           + globule * (anchor[axis] - chain[axis])
-          + association * (chain[axis] - globalCentre[axis]);
+          + association.get(residues[i].chainId) * (chain[axis] - globalCentre[axis]);
       }
     }
 
