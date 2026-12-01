@@ -36,17 +36,31 @@ export function predictionBlocker(sequence) {
   return null;
 }
 
+/** Same-origin route the deployed Worker serves (see worker/index.js). */
+export const ESMFOLD_PROXY_PATH = '/api/esmfold';
+
+/**
+ * Where to send a prediction, in order. A page served over http(s) first tries
+ * its own origin's proxy, which avoids relying on CORS headers from ESMFold;
+ * a page opened from disk (file://) can only call ESMFold directly.
+ */
+export function defaultEndpoints(location = globalThis.location) {
+  const served = location && /^https?:$/.test(location.protocol);
+  return served ? [ESMFOLD_PROXY_PATH, ESMFOLD_ENDPOINT] : [ESMFOLD_ENDPOINT];
+}
+
 /**
  * Ask ESMFold for a structure. Resolves with the PDB text.
  *
  * @param {string} sequence one-letter amino-acid sequence
- * @param {{ fetchImpl?: typeof fetch, endpoint?: string, timeoutMs?: number, signal?: AbortSignal }} options
+ * @param {{ fetchImpl?: typeof fetch, endpoint?: string, endpoints?: string[], timeoutMs?: number, signal?: AbortSignal }} options
  */
 export async function requestPrediction(sequence, options = {}) {
   const blocker = predictionBlocker(sequence);
   if (blocker) throw new PredictionError(blocker, 'invalid');
 
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  const endpoints = options.endpoints ?? (options.endpoint ? [options.endpoint] : defaultEndpoints());
   const timeout = new AbortController();
   const timer = setTimeout(() => timeout.abort(), options.timeoutMs ?? ESMFOLD_TIMEOUT_MS);
   const onAbort = () => timeout.abort();
@@ -54,16 +68,25 @@ export async function requestPrediction(sequence, options = {}) {
 
   let response;
   try {
-    response = await fetchImpl(options.endpoint ?? ESMFOLD_ENDPOINT, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain' },
-      body: sequence,
-      signal: timeout.signal,
-    });
-  } catch (error) {
-    if (options.signal?.aborted) throw new PredictionError('Prediction cancelled.', 'cancelled');
-    if (timeout.signal.aborted) throw new PredictionError('ESMFold did not answer in time. Try again later.', 'timeout');
-    throw new PredictionError('Could not reach ESMFold (offline, blocked, or the service is down).', 'network');
+    for (const [index, endpoint] of endpoints.entries()) {
+      const last = index === endpoints.length - 1;
+      try {
+        response = await fetchImpl(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain' },
+          body: sequence,
+          signal: timeout.signal,
+        });
+      } catch (error) {
+        if (options.signal?.aborted) throw new PredictionError('Prediction cancelled.', 'cancelled');
+        if (timeout.signal.aborted) throw new PredictionError('ESMFold did not answer in time. Try again later.', 'timeout');
+        if (last) throw new PredictionError('Could not reach ESMFold (offline, blocked, or the service is down).', 'network');
+        continue;
+      }
+      // No proxy on this host (e.g. a plain static server): fall through to ESMFold itself.
+      if (!last && (response.status === 404 || response.status === 405)) continue;
+      break;
+    }
   } finally {
     clearTimeout(timer);
     options.signal?.removeEventListener('abort', onAbort);
@@ -74,6 +97,7 @@ export async function requestPrediction(sequence, options = {}) {
       413: `ESMFold rejected the sequence as too long (over ${ESMFOLD_MAX_LENGTH} residues).`,
       422: 'ESMFold rejected the sequence because of unsupported characters.',
       429: 'ESMFold is rate limiting requests. Wait a minute and try again.',
+      502: 'Could not reach ESMFold (the service may be down).',
     };
     throw new PredictionError(reasons[response.status] ?? `ESMFold returned HTTP ${response.status}.`, `http-${response.status}`);
   }

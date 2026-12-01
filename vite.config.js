@@ -25,6 +25,14 @@ export default defineConfig({
     host: '127.0.0.1',
     port: 4173,
     strictPort: true,
+    // Same route the deployed Worker serves, so `npm run dev` predicts without CORS.
+    proxy: {
+      '/api/esmfold': {
+        target: 'https://api.esmatlas.com',
+        changeOrigin: true,
+        rewrite: () => '/foldSequence/v1/pdb/',
+      },
+    },
   },
   preview: {
     host: '127.0.0.1',
