@@ -66,6 +66,12 @@ export function proteinById(id) {
   return proteins.find((protein) => protein.id === id) ?? proteins[0];
 }
 
+// A protein can replace a stage's text when the default would be untrue for
+// it, e.g. a predicted model has no experimental atom positions.
+export function stageDescriptionFor(stage, protein) {
+  return protein?.stageDescriptions?.[stage.id] ?? stage.description;
+}
+
 export function stageForProgress(progress) {
   if (progress < 14) return stages[0];
   if (progress < 40) return stages[1];

@@ -1,4 +1,4 @@
-import { proteinById, proteins, stageForProgress, stages } from './data/proteins.js';
+import { proteinById, proteins, stageDescriptionFor, stageForProgress, stages } from './data/proteins.js';
 import { customProteinProfile } from './dna/custom-protein.js';
 import { chainSequences, matchBuiltInProtein } from './dna/match-builtin.js';
 import { translateDna } from './dna/translate.js';
@@ -454,7 +454,7 @@ function renderTimeline(state) {
   const stage = stageForProgress(state.stage);
   $('#timelineSlider').value = state.stage;
   $('#timelineStage').textContent = stage.name;
-  $('#timelineDescription').textContent = stage.description;
+  $('#timelineDescription').textContent = stageDescriptionFor(stage, activeProtein);
   $('#timelinePercent').textContent = `${Math.round(state.stage)}%`;
   $('#stageChip').textContent = `Stage ${stage.id} / 5`;
   $('#stageHeadline').textContent = stage.subtitle;

@@ -40,5 +40,12 @@ export function customProteinProfile(sequence, { id, predicted = false } = {}) {
     accent: '#b46bd6',
     accentSoft: '#f4e6fb',
     custom: true,
+    // The built-in "Native State" text says every atom sits where the
+    // experiment found it. Nothing here comes from an experiment.
+    stageDescriptions: {
+      5: predicted
+        ? 'The chain settles into the shape ESMFold predicted. This is a computer model, not an experimental structure. 这是 ESMFold 预测的模型，不是实验测得的结构。'
+        : 'No 3D structure is available for this sequence, so there is no folded shape to show. 这条序列没有三维结构，无法显示折叠后的形状。',
+    },
   };
 }

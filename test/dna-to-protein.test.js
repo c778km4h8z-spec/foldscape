@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { customProteinProfile } from '../src/dna/custom-protein.js';
+import { proteins, stageDescriptionFor, stages } from '../src/data/proteins.js';
 import { chainSequences, compareSequences, matchBuiltInProtein } from '../src/dna/match-builtin.js';
 import { CODON_TABLE, translateDna } from '../src/dna/translate.js';
 import { estimateResidueFoldedness } from '../src/folding/residue-foldedness.js';
@@ -131,4 +132,16 @@ test('custom protein read-outs scale with length', () => {
   assert.ok(large.radius > small.radius && large.surface > small.surface && large.hBonds > small.hBonds);
   assert.equal(large.tag, 'ESMFold');
   assert.ok(small.energy < 0);
+});
+
+test('native-state text never claims experimental positions for DNA proteins', () => {
+  const native = stages[4];
+  const experimental = 'Every atom sits where the experiment found it';
+  assert.ok(stageDescriptionFor(native, proteins[0]).startsWith(experimental));
+  for (const predicted of [true, false]) {
+    const text = stageDescriptionFor(native, customProteinProfile('MAWKLV', { id: 'X', predicted }));
+    assert.ok(!text.includes(experimental));
+  }
+  assert.match(stageDescriptionFor(native, customProteinProfile('MAWKLV', { id: 'X', predicted: true })), /ESMFold predicted/);
+  assert.equal(stageDescriptionFor(stages[0], customProteinProfile('MAWKLV', { id: 'X', predicted: true })), stages[0].description);
 });
